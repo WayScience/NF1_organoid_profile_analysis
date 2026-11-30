@@ -13,5 +13,9 @@ conda deactivate
 # deactivate any existing venv environment
 deactivate 2>/dev/null
 
+# single-cell feature divergence for panels K-M
+uv run python "$git_root"/figures/assembled_figure_4.5/scripts/calculate_feature_divergence.py
+# example cell crops for panel M (reads images from the Bandicoot mount)
+uv run python "$git_root"/figures/assembled_figure_4.5/scripts/select_example_cells.py
 uvr run "$git_root"/figures/assembled_figure_4.5/scripts/assembled_figure.r
 
