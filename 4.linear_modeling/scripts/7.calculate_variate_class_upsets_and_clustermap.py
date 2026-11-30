@@ -5,7 +5,7 @@
 #
 # **What it does.** Every (patient, treatment, feature) model is assigned to the variate groups it is a
 # member of: `treatment` (T) and, by default, every technical covariate of the model: `cell_count` (N),
-# `organoid_count` (O), `cell_per_organoid_count` (C), `manhattan_distance_from_center` (M),
+# `organoid_count` (O), `cell_per_organoid_count` (C),
 # `cell_x_position` (X), `cell_y_position` (Y), `cell_z_position` (Z) and `cell_z_depth` (D). A feature is a member of a group when it is a hit for that model term
 # (`pvalue_fdr < FDR` and effect `> EFFECT_MIN`). Each (patient, treatment, feature) therefore falls into
 # exactly one intersection class (e.g. T, T+O, O+C); features in no group are dropped.
@@ -36,7 +36,6 @@
 
 
 import argparse
-import gc
 import pathlib
 import warnings
 
@@ -58,7 +57,6 @@ GROUP_SHORT = {
     "organoid_count": "O",
     "cell_per_organoid_count": "C",
     "cell_count": "N",
-    "manhattan_distance_from_center": "M",
     "cell_x_position": "X",
     "cell_y_position": "Y",
     "cell_z_position": "Z",
@@ -110,12 +108,6 @@ lm_path = pathlib.Path(
 profile_dir = pathlib.Path(
     root_dir, "data/profiles_3D/all_patients/0.normalized_profiles"
 )
-manhattan_df = pd.read_parquet(
-    pathlib.Path(
-        root_dir,
-        "4.linear_modeling/results/well_manhattan_distance/well_manhattan_distance.parquet",
-    )
-)
 results_path = pathlib.Path(
     root_dir, f"4.linear_modeling/results/variate_class_plots/{tag}"
 )
@@ -139,6 +131,7 @@ def covariate_sds(profile):
         "Metadata_Experiment_Dose",
         "Metadata_Experiment_Unit",
         "Metadata_Experiment_Well",
+        "Metadata_Experiment_WellFOV",
     ]
     loc_cols = [
         f"Metadata_Location_{obj}_{c}"
@@ -149,19 +142,21 @@ def covariate_sds(profile):
             profile_dir / "sc_norm_norm_profile.parquet",
             columns=keys + loc_cols + ["Metadata_Object_WellSingleCellCount"],
         )
+        # the organoid count is per well FOV, so merge on the FOV as well: on
+        # patient + well alone every cell is duplicated once per FOV
+        fov_keys = [
+            "Metadata_Biology_PatientTumor",
+            "Metadata_Experiment_Well",
+            "Metadata_Experiment_WellFOV",
+        ]
         org = pd.read_parquet(
             profile_dir / "organoid_norm_norm_profile.parquet",
-            columns=[
-                "Metadata_Biology_PatientTumor",
-                "Metadata_Experiment_Well",
-                "Metadata_WellOrganoidCount",
-            ],
+            columns=fov_keys + ["Metadata_WellOrganoidCount"],
         ).drop_duplicates()
-        raw = raw.merge(
-            org,
-            on=["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"],
-            how="left",
-        )
+        assert not org.duplicated(fov_keys).any()
+        n_rows = len(raw)
+        raw = raw.merge(org, on=fov_keys, how="left")
+        assert len(raw) == n_rows, "count merge duplicated rows"
         raw = raw.dropna(subset=["Metadata_WellOrganoidCount"])
         raw["cell_count"] = raw["Metadata_Object_WellSingleCellCount"]
     else:
@@ -172,7 +167,6 @@ def covariate_sds(profile):
             + ["Metadata_WellOrganoidCount", "Metadata_Object_OrganoidSingleCellCount"],
         )
         raw["cell_count"] = raw["Metadata_Object_OrganoidSingleCellCount"]
-    raw = raw.merge(manhattan_df, on="Metadata_Experiment_Well", how="left")
     raw = raw.loc[raw["Metadata_Biology_PatientTumor"] != "NF0037_T1_CQ1"].copy()
     # a few rows (e.g. NF0018_T6) are missing the experimental metadata
     # (treatment, dose, tumor type) from an incomplete metadata join;
@@ -408,9 +402,6 @@ for cls in tqdm.tqdm(classes):
         pd.DataFrame([status_row], columns=STATUS_COLS).to_parquet(
             status_file, index=False
         )
-
-        del shown, summary_rows
-        gc.collect()
 
 
 # In[ ]:

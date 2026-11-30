@@ -92,11 +92,15 @@ technical_path = pathlib.Path(
     root_dir,
     "4.linear_modeling/results/linear_modeling/sc_norm_technical_model.parquet",
 )
+# the patient -> tumor type map comes from the profile metadata
+organoid_profile_path = pathlib.Path(
+    root_dir,
+    "data/profiles_3D/all_patients/0.normalized_profiles/organoid_norm_norm_profile.parquet",
+)
 
 # a feature belongs to a variate group (model term) when it is a hit for that term
 CORE_TERMS = ["treatment", "cell_count", "organoid_count", "cell_per_organoid_count"]
 TECHNICAL_TERMS = CORE_TERMS + [
-    "manhattan_distance_from_center",
     "cell_x_position",
     "cell_y_position",
     "cell_z_position",
@@ -117,9 +121,32 @@ def load_technical_hits(path):
     return out
 
 
+def load_tumor_type_map(path):
+    """patient -> tumor type (cNF / pNF / MPNST / Other) from the profile metadata."""
+    tumor_types = (
+        pd.read_parquet(
+            path.resolve(strict=True),
+            columns=["Metadata_Biology_PatientTumor", "Metadata_Biology_TumorType"],
+        )
+        .dropna()
+        .drop_duplicates()
+    )
+    # a few rows miss the tumor type (incomplete metadata join); the rest must
+    # give each patient exactly one tumor type
+    assert not tumor_types["Metadata_Biology_PatientTumor"].duplicated().any()
+    return tumor_types.set_index("Metadata_Biology_PatientTumor")[
+        "Metadata_Biology_TumorType"
+    ]
+
+
+tumor_type_map = load_tumor_type_map(organoid_profile_path)
+
+
 def slim_hits(hits):
     """Only the columns the plots need, plus tumor_type (cNF / pNF / MPNST / Other) looked up by patient id."""
     out = hits[["term", "patient", "treatment", "feature", "hit"]].copy()
+    out["tumor_type"] = out["patient"].map(tumor_type_map)
+    assert out["tumor_type"].notna().all(), "patient without a tumor type"
     return out
 
 
@@ -185,7 +212,7 @@ def set_sizes(membership, terms):
 # In[5]:
 
 
-# every scope: the columns that define one Venn + UpSet pair. tumor_type = TUMOR_TYPE_DICT lookup by patient id
+# every scope: the columns that define one Venn + UpSet pair. tumor_type = profile-metadata lookup by patient id
 SCOPES = {
     "all_models": [],
     "per_patient_treatment": ["patient", "treatment"],

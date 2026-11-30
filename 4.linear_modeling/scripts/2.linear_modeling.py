@@ -51,7 +51,7 @@ profile_dict = {
     "organoid_agg": {
         "input_profile_path": pathlib.Path(
             root_dir,
-            "4.linear_modeling/data/organoid_norm_aggregated_profile.parquet",
+            "data/profiles_3D/all_patients/2.aggregated_profiles/organoid_norm_agg_from_norm.parquet",
         ),
         "output_profile_path": pathlib.Path(
             root_dir, "4.linear_modeling/results/linear_modeling/organoid_agg.parquet"
@@ -60,7 +60,7 @@ profile_dict = {
     "single_cell_agg": {
         "input_profile_path": pathlib.Path(
             root_dir,
-            "4.linear_modeling/data/sc_norm_aggregated_profile.parquet",
+            "data/profiles_3D/all_patients/2.aggregated_profiles/sc_norm_agg_from_norm.parquet",
         ),
         "output_profile_path": pathlib.Path(
             root_dir,
@@ -121,8 +121,8 @@ profile_dict = {
 # |---------|-------|--------|
 # | organoid | normalized organoid profile | `organoid_norm.parquet` |
 # | single cell | normalized single-cell profile (organoid count taken from the organoid profile by patient + well) | `sc_norm.parquet` |
-# | organoid, well-aggregated | `data/organoid_norm_aggregated_profile.parquet` | `organoid_agg.parquet` |
-# | single cell, well-aggregated | `data/sc_norm_aggregated_profile.parquet` | `single_cell_agg.parquet` |
+# | organoid, well-aggregated | `data/profiles_3D/all_patients/2.aggregated_profiles/organoid_norm_agg_from_norm.parquet` (count covariates rebuilt from the organoid profile) | `organoid_agg.parquet` |
+# | single cell, well-aggregated | `data/profiles_3D/all_patients/2.aggregated_profiles/sc_norm_agg_from_norm.parquet` | `single_cell_agg.parquet` |
 #
 # Positional (`CMI`) columns are dropped, the `NF0037_T1_CQ1` patient is excluded, and the dose and unit are appended to the treatment (for example `Trametinib_1uM`) so each dose is its own model. Models are fit in parallel (`joblib`), and a profile whose output file already exists is skipped.
 #
@@ -263,63 +263,110 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     # build the count covariates used in the model specification:
     # cell count, organoid count, and cell/organoid count
     if profile == "single_cell_norm":
-        # the single-cell profile has no organoid count of its own,
-        # so pull it in from the organoid-level profile via patient + well
-        organoid_counts_df = pd.read_parquet(
-            profile_dict["organoid_norm"]["input_profile_path"],
-            columns=[
-                "Metadata_Biology_PatientTumor",
-                "Metadata_Experiment_Well",
-                "Metadata_WellOrganoidCount",
-            ],
-        ).drop_duplicates()
-        organoid_counts_df = organoid_counts_df.rename(
-            columns={"Metadata_Biology_PatientTumor": "patient"}
-        )
-        df = df.merge(
-            organoid_counts_df, on=["patient", "Metadata_Experiment_Well"], how="left"
-        )
-        # drop rows whose (patient, well) has no matching organoid-level data
-        df = df.dropna(subset=["Metadata_WellOrganoidCount"])
-        df["cell_count"] = df["Metadata_Object_WellSingleCellCount"]
-        df["organoid_count"] = df["Metadata_WellOrganoidCount"]
-    elif profile == "single_cell_agg":
-        # the aggregated single-cell profile (one row per patient + well) carries
-        # no count columns, so pull the well-level organoid count from the
-        # organoid profile and the well-level cell count from the single-cell
-        # profile; both are constant within a (patient, well)
+        # the single-cell profile has no organoid count of its own, so pull
+        # it in from the organoid-level profile. The count is per well FOV
+        # (one value per patient + well + FOV), so the merge must include the
+        # FOV: on patient + well alone every cell is duplicated once per FOV
+        fov_keys = [
+            "patient",
+            "Metadata_Experiment_Well",
+            "Metadata_Experiment_WellFOV",
+        ]
         organoid_counts_df = (
             pd.read_parquet(
                 profile_dict["organoid_norm"]["input_profile_path"],
                 columns=[
                     "Metadata_Biology_PatientTumor",
                     "Metadata_Experiment_Well",
+                    "Metadata_Experiment_WellFOV",
                     "Metadata_WellOrganoidCount",
                 ],
             )
-            .drop_duplicates()
             .rename(columns={"Metadata_Biology_PatientTumor": "patient"})
+            .drop_duplicates()
         )
-        cell_counts_df = (
-            pd.read_parquet(
-                profile_dict["single_cell_norm"]["input_profile_path"],
-                columns=[
-                    "Metadata_Biology_PatientTumor",
-                    "Metadata_Experiment_Well",
-                    "Metadata_Object_WellSingleCellCount",
-                ],
+        assert not organoid_counts_df.duplicated(fov_keys).any()
+        n_rows = len(df)
+        df = df.merge(organoid_counts_df, on=fov_keys, how="left")
+        assert len(df) == n_rows, "count merge duplicated rows"
+        # drop rows whose (patient, well FOV) has no matching organoid-level data
+        df = df.dropna(subset=["Metadata_WellOrganoidCount"])
+        df["cell_count"] = df["Metadata_Object_WellSingleCellCount"]
+        df["organoid_count"] = df["Metadata_WellOrganoidCount"]
+    elif profile == "single_cell_agg":
+        # the aggregated single-cell profile (one row per patient + well) carries
+        # no count columns, so pull the organoid count from the organoid
+        # profile and the cell count from the single-cell profile. Both counts
+        # are per well FOV, so take one value per FOV and then the median over
+        # the well's FOVs: merging the per-FOV values on patient + well would
+        # duplicate every well once per FOV-count combination
+        well_keys = ["patient", "Metadata_Experiment_Well"]
+
+        def well_median_count(path, count_col):
+            return (
+                pd.read_parquet(
+                    path,
+                    columns=[
+                        "Metadata_Biology_PatientTumor",
+                        "Metadata_Experiment_Well",
+                        "Metadata_Experiment_WellFOV",
+                        count_col,
+                    ],
+                )
+                .rename(columns={"Metadata_Biology_PatientTumor": "patient"})
+                .drop_duplicates()
+                .groupby(well_keys, as_index=False)[count_col]
+                .median()
             )
-            .drop_duplicates()
-            .rename(columns={"Metadata_Biology_PatientTumor": "patient"})
+
+        organoid_counts_df = well_median_count(
+            profile_dict["organoid_norm"]["input_profile_path"],
+            "Metadata_WellOrganoidCount",
         )
-        df = df.merge(
-            organoid_counts_df, on=["patient", "Metadata_Experiment_Well"], how="left"
-        ).merge(cell_counts_df, on=["patient", "Metadata_Experiment_Well"], how="left")
+        cell_counts_df = well_median_count(
+            profile_dict["single_cell_norm"]["input_profile_path"],
+            "Metadata_Object_WellSingleCellCount",
+        )
+        n_rows = len(df)
+        df = df.merge(organoid_counts_df, on=well_keys, how="left").merge(
+            cell_counts_df, on=well_keys, how="left"
+        )
+        assert len(df) == n_rows, "count merge duplicated rows"
         # drop rows whose (patient, well) has no matching well-level counts
         df = df.dropna(
             subset=["Metadata_WellOrganoidCount", "Metadata_Object_WellSingleCellCount"]
         )
         df["cell_count"] = df["Metadata_Object_WellSingleCellCount"]
+        df["organoid_count"] = df["Metadata_WellOrganoidCount"]
+    elif profile == "organoid_agg":
+        # the upstream well-aggregated organoid profile carries no count
+        # columns, so rebuild them from the organoid profile with the same
+        # per-well median the features were aggregated with
+        well_keys = ["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"]
+        organoid_counts_df = (
+            pd.read_parquet(
+                profile_dict["organoid_norm"]["input_profile_path"],
+                columns=well_keys
+                + [
+                    "Metadata_WellOrganoidCount",
+                    "Metadata_Object_OrganoidSingleCellCount",
+                ],
+            )
+            .groupby(well_keys, as_index=False)
+            .median()
+            .rename(columns={"Metadata_Biology_PatientTumor": "patient"})
+        )
+        df = df.merge(
+            organoid_counts_df, on=["patient", "Metadata_Experiment_Well"], how="left"
+        )
+        # drop rows whose (patient, well) has no matching organoid-level data
+        df = df.dropna(
+            subset=[
+                "Metadata_WellOrganoidCount",
+                "Metadata_Object_OrganoidSingleCellCount",
+            ]
+        )
+        df["cell_count"] = df["Metadata_Object_OrganoidSingleCellCount"]
         df["organoid_count"] = df["Metadata_WellOrganoidCount"]
     else:
         df["cell_count"] = df["Metadata_Object_OrganoidSingleCellCount"]

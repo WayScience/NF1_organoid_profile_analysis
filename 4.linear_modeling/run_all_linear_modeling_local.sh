@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -euo pipefail
+# set -euo pipefail
 
 git_root=$(git rev-parse --show-toplevel)
 if [ -z "$git_root" ]; then
@@ -36,7 +36,6 @@ deactivate >/dev/null 2>&1 || true
 # pre-processing, data cleaning, and covariate construction
 # linear modeling base model
 # linear modeling with technical variables
-uv run python "$module_dir/scripts/0.aggregating_non_fs_profiles.py"
 uv run python "$module_dir/scripts/1.calculate_well_manhattan_distance.py"
 uv run python "$module_dir/scripts/2.linear_modeling.py"
 uv run python "$module_dir/scripts/3.linear_modeling_technical_vars.py"

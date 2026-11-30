@@ -896,7 +896,7 @@ agg_concordance
 
 # ## 13. Which technical covariates matter?
 #
-# *The models include well position / distance-from-center / depth covariates on
+# *The models include object position / depth covariates on
 # top of the cell and organoid counts. Which covariate terms explain variance and
 # reach significance?*
 

@@ -21,7 +21,7 @@ source(file.path(root_dir, "utils/r_plot_themes.r"))
 source(file.path(root_dir, "utils/r_plot_funcs.r"))
 
 # run tag of the tables made by 7.calculate_variate_class_upsets_and_clustermap (profile + variate groups)
-tag <- "sc_T-O-C-N-M-X-Y-Z-D"
+tag <- "sc_T-O-C-N-X-Y-Z-D"
 results_path <- file.path(root_dir, "4.linear_modeling/results/variate_class_plots", tag)
 
 read_result <- function(name) arrow::read_parquet(file.path(results_path, name))
@@ -29,7 +29,7 @@ read_result <- function(name) arrow::read_parquet(file.path(results_path, name))
 membership <- read_result("membership.parquet")
 patients <- sort(unique(membership$patient))
 treatments <- sort(unique(membership$treatment))
-if (tag == "sc_T-O-C-N-M-X-Y-Z-D") {
+if (tag == "sc_T-O-C-N-X-Y-Z-D") {
     figure_name <- "sc_technical_model_results"
 }
 figures_path <- file.path(root_dir, "4.linear_modeling/figures/variate_class_plots", figure_name)

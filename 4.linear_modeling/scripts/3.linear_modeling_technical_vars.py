@@ -59,7 +59,7 @@ profile_dict = {
     "organoid_agg": {
         "input_profile_path": pathlib.Path(
             root_dir,
-            "4.linear_modeling/data/organoid_norm_aggregated_profile.parquet",
+            "data/profiles_3D/all_patients/2.aggregated_profiles/organoid_norm_agg_from_norm.parquet",
         ).resolve(strict=True),
         "output_profile_path": pathlib.Path(
             root_dir,
@@ -73,7 +73,7 @@ profile_dict = {
     "single_cell_agg": {
         "input_profile_path": pathlib.Path(
             root_dir,
-            "4.linear_modeling/data/sc_norm_aggregated_profile.parquet",
+            "data/profiles_3D/all_patients/2.aggregated_profiles/sc_norm_agg_from_norm.parquet",
         ).resolve(strict=True),
         "output_profile_path": pathlib.Path(
             root_dir,
@@ -85,13 +85,6 @@ profile_dict = {
         ),
     },
 }
-
-manhattan_distance_df = pd.read_parquet(
-    pathlib.Path(
-        root_dir,
-        "4.linear_modeling/results/well_manhattan_distance/well_manhattan_distance.parquet",
-    )
-)
 
 # MEK inhibitor (MEKi) groups, as in 5.differential_analysis/8.calculate_mek_signatures:
 # "All MEKi" pools every MEK drug x dose into one treatment level, and each
@@ -128,9 +121,9 @@ MEK_GROUPS.update(
 #
 # **Model specification:**
 #
-# $$y \sim \text{treatment} + \text{cell count} + \text{organoid count} + \text{cell/organoid count} + \text{well location on the plate} + \\ \text{cell x-position} + \text{cell y-position} + \text{cell Z-position} + \text{depth of the cell spanning z}$$
+# $$y \sim \text{treatment} + \text{cell count} + \text{organoid count} + \text{cell/organoid count} + \\ \text{cell x-position} + \text{cell y-position} + \text{cell Z-position} + \text{depth of the cell spanning z}$$
 #
-# $$y = \beta_0 + x_1\beta_1 + x_2\beta_2 + x_3\beta_3 + x_4\beta_4 + x_5\beta_5 + x_6\beta_6 + x_7\beta_7 + x_8\beta_8 + x_9\beta_9 + \epsilon$$
+# $$y = \beta_0 + x_1\beta_1 + x_2\beta_2 + x_3\beta_3 + x_4\beta_4 + x_5\beta_5 + x_6\beta_6 + x_7\beta_7 + x_8\beta_8 + \epsilon$$
 #
 # **Where:**
 #
@@ -141,11 +134,10 @@ MEK_GROUPS.update(
 # | $x_2$ | $\beta_2$ | int | Cell count |
 # | $x_3$ | $\beta_3$ | int | Organoid count |
 # | $x_4$ | $\beta_4$ | float | Cell/organoid count |
-# | $x_5$ | $\beta_5$ | float | Well location on the plate (Manhattan distance from the center of the plate) |
-# | $x_6$ | $\beta_6$ | float | Cell x-position (x-center coordinate of the cell) |
-# | $x_7$ | $\beta_7$ | float | Cell y-position (y-center coordinate of the cell) |
-# | $x_8$ | $\beta_8$ | float | Cell Z-position (Z-center coordinate of the cell) |
-# | $x_9$ | $\beta_9$ | float | Depth of the cell spanning z (Bounding box max - bounding box min in z) |
+# | $x_5$ | $\beta_5$ | float | Cell x-position (x-center coordinate of the cell) |
+# | $x_6$ | $\beta_6$ | float | Cell y-position (y-center coordinate of the cell) |
+# | $x_7$ | $\beta_7$ | float | Cell Z-position (Z-center coordinate of the cell) |
+# | $x_8$ | $\beta_8$ | float | Depth of the cell spanning z (Bounding box max - bounding box min in z) |
 #
 # $y$ = feature to predict, $\epsilon$ = error term
 #
@@ -157,7 +149,7 @@ MEK_GROUPS.update(
 # - **p-value** / **FDR**: Significance of each term (`pvalue`), Benjamini-Hochberg corrected per term (`pvalue_fdr`).
 # - **Variance shares**: each term's type II sum of squares as a % of the total variance (`term_pct_of_total_var`), and the residual share (`residual_pct`).
 #
-# **Profiles and outputs.** The same four profiles as `2.linear_modeling` are refit with the technical covariates and saved to `results/linear_modeling/` as `organoid_norm_technical_model.parquet`, `sc_norm_technical_model.parquet`, `organoid_agg_technical_model.parquet` and `single_cell_agg_technical_model.parquet`. The well Manhattan distance comes from `1.calculate_well_manhattan_distance`. As in step 2, positional (`CMI`) columns and the `NF0037_T1_CQ1` patient are dropped, the dose and unit are appended to the treatment, features are fit in parallel chunks (`joblib`), and a profile whose output files already exist is skipped.
+# **Profiles and outputs.** The same four profiles as `2.linear_modeling` are refit with the technical covariates and saved to `results/linear_modeling/` as `organoid_norm_technical_model.parquet`, `sc_norm_technical_model.parquet`, `organoid_agg_technical_model.parquet` and `single_cell_agg_technical_model.parquet`. The well position on the plate (Manhattan distance from the plate center, `1.calculate_well_manhattan_distance`) is not a covariate: the fixed platemap confounds it with treatment. As in step 2, positional (`CMI`) columns and the `NF0037_T1_CQ1` patient are dropped, the dose and unit are appended to the treatment, features are fit in parallel chunks (`joblib`), and a profile whose output files already exist is skipped.
 #
 # **MEKi groups.** As in `5.differential_analysis/8.calculate_mek_signatures`, the MEK inhibitors (Binimetinib, Mirdametinib, Trametinib, Selumetinib at 1 and 10 uM) are also modeled in two groupings:
 #
@@ -173,7 +165,6 @@ MEK_GROUPS.update(
 lm_equation_terms = (
     "C(Metadata_Experiment_TreatmentFull) "
     "+ cell_count + organoid_count + cell_per_organoid_count "
-    "+ manhattan_distance_from_center "
     "+ cell_x_position + cell_y_position + cell_z_position + cell_z_depth"
 )
 
@@ -431,13 +422,6 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     df = df.dropna(subset=["Metadata_Experiment_Treatment"], how="any")
     print(df.shape)
 
-    df = pd.merge(
-        left=df,
-        right=manhattan_distance_df,
-        how="left",
-        on=["Metadata_Experiment_Well"],
-    )
-    # manhattan_distance_df
     # drop the NF0037_T1_CQ1 patient
     df = df.loc[df["Metadata_Biology_PatientTumor"] != "NF0037_T1_CQ1"]
     # a few rows (e.g. NF0018_T6) are missing the experimental metadata
@@ -498,50 +482,92 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     # build the count covariates used in the model specification:
     # cell count, organoid count, and cell/organoid count
     if profile == "single_cell_fs":
-        # the single-cell profile has no organoid count of its own,
-        # so pull it in from the organoid-level profile via patient + well
+        # the single-cell profile has no organoid count of its own, so pull
+        # it in from the organoid-level profile. The count is per well FOV
+        # (one value per patient + well + FOV), so the merge must include the
+        # FOV: on patient + well alone every cell is duplicated once per FOV
+        fov_keys = [
+            "Metadata_Biology_PatientTumor",
+            "Metadata_Experiment_Well",
+            "Metadata_Experiment_WellFOV",
+        ]
         organoid_counts_df = pd.read_parquet(
             profile_dict["organoid_fs"]["input_profile_path"],
-            columns=[
-                "Metadata_Biology_PatientTumor",
-                "Metadata_Experiment_Well",
-                "Metadata_WellOrganoidCount",
-            ],
+            columns=fov_keys + ["Metadata_WellOrganoidCount"],
         ).drop_duplicates()
-        organoid_counts_df = organoid_counts_df.rename(
-            columns={"Metadata_Biology_PatientTumor": "Metadata_Biology_PatientTumor"}
-        )
-        df = df.merge(
-            organoid_counts_df,
-            on=["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"],
-            how="left",
-        )
-        # drop rows whose (patient, well) has no matching organoid-level data
+        assert not organoid_counts_df.duplicated(fov_keys).any()
+        n_rows = len(df)
+        df = df.merge(organoid_counts_df, on=fov_keys, how="left")
+        assert len(df) == n_rows, "count merge duplicated rows"
+        # drop rows whose (patient, well FOV) has no matching organoid-level data
         df = df.dropna(subset=["Metadata_WellOrganoidCount"])
         df["cell_count"] = df["Metadata_Object_WellSingleCellCount"]
         df["organoid_count"] = df["Metadata_WellOrganoidCount"]
     elif profile == "single_cell_agg":
         # the aggregated single-cell profile (one row per patient + well) carries
-        # no count columns, so pull the well-level organoid count from the
-        # organoid profile and the well-level cell count from the single-cell
-        # profile; both are constant within a (patient, well)
+        # no count columns, so pull the organoid count from the organoid
+        # profile and the cell count from the single-cell profile. Both counts
+        # are per well FOV, so take one value per FOV and then the median over
+        # the well's FOVs: merging the per-FOV values on patient + well would
+        # duplicate every well once per FOV-count combination
         well_keys = ["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"]
-        organoid_counts_df = pd.read_parquet(
+
+        def well_median_count(path, count_col):
+            return (
+                pd.read_parquet(
+                    path,
+                    columns=well_keys + ["Metadata_Experiment_WellFOV", count_col],
+                )
+                .drop_duplicates()
+                .groupby(well_keys, as_index=False)[count_col]
+                .median()
+            )
+
+        organoid_counts_df = well_median_count(
             profile_dict["organoid_fs"]["input_profile_path"],
-            columns=well_keys + ["Metadata_WellOrganoidCount"],
-        ).drop_duplicates()
-        cell_counts_df = pd.read_parquet(
+            "Metadata_WellOrganoidCount",
+        )
+        cell_counts_df = well_median_count(
             profile_dict["single_cell_fs"]["input_profile_path"],
-            columns=well_keys + ["Metadata_Object_WellSingleCellCount"],
-        ).drop_duplicates()
+            "Metadata_Object_WellSingleCellCount",
+        )
+        n_rows = len(df)
         df = df.merge(organoid_counts_df, on=well_keys, how="left").merge(
             cell_counts_df, on=well_keys, how="left"
         )
+        assert len(df) == n_rows, "count merge duplicated rows"
         # drop rows whose (patient, well) has no matching well-level counts
         df = df.dropna(
             subset=["Metadata_WellOrganoidCount", "Metadata_Object_WellSingleCellCount"]
         )
         df["cell_count"] = df["Metadata_Object_WellSingleCellCount"]
+        df["organoid_count"] = df["Metadata_WellOrganoidCount"]
+    elif profile == "organoid_agg":
+        # the upstream well-aggregated organoid profile carries no count
+        # columns, so rebuild them from the organoid profile with the same
+        # per-well median the features were aggregated with
+        well_keys = ["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"]
+        organoid_counts_df = (
+            pd.read_parquet(
+                profile_dict["organoid_fs"]["input_profile_path"],
+                columns=well_keys
+                + [
+                    "Metadata_WellOrganoidCount",
+                    "Metadata_Object_OrganoidSingleCellCount",
+                ],
+            )
+            .groupby(well_keys, as_index=False)
+            .median()
+        )
+        df = df.merge(organoid_counts_df, on=well_keys, how="left")
+        # drop rows whose (patient, well) has no matching organoid-level data
+        df = df.dropna(
+            subset=[
+                "Metadata_WellOrganoidCount",
+                "Metadata_Object_OrganoidSingleCellCount",
+            ]
+        )
+        df["cell_count"] = df["Metadata_Object_OrganoidSingleCellCount"]
         df["organoid_count"] = df["Metadata_WellOrganoidCount"]
     else:
         df["cell_count"] = df["Metadata_Object_OrganoidSingleCellCount"]
@@ -552,7 +578,6 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
         "cell_count",
         "organoid_count",
         "cell_per_organoid_count",
-        "manhattan_distance_from_center",
     ]
     # the aggregated profiles are well-level, so they carry no per-object
     # location metadata; the spatial covariates only exist for the object-level

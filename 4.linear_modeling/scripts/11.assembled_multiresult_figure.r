@@ -45,8 +45,7 @@ dir.create(figures_path, recursive = TRUE, showWarnings = FALSE)
 # 10.plot_explore_linear_model_haystacks.r's page 2
 variate_levels <- c(
     "treatment", "cell_count", "organoid_count", "cell_per_organoid_count",
-    "manhattan_distance_from_center", "cell_x_position", "cell_y_position",
-    "cell_z_position", "cell_z_depth", "residual"
+    "cell_x_position", "cell_y_position", "cell_z_position", "cell_z_depth", "residual"
 )
 partition_long <- arrow::read_parquet(
     file.path(

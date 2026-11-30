@@ -22,7 +22,9 @@ source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 
 results_dir <- file.path(root_dir, "4.linear_modeling", "results", "linear_modeling")
 # step-3 input profile of the single cell (well aggregated) model
-sc_agg_profile_path <- file.path(root_dir, "4.linear_modeling", "data", "sc_norm_aggregated_profile.parquet")
+sc_agg_profile_path <- file.path(
+    root_dir, "data", "profiles_3D", "all_patients", "2.aggregated_profiles", "sc_norm_agg_from_norm.parquet"
+)
 figures_dir <- file.path(root_dir, "4.linear_modeling", "figures", "mek_group_linear_models")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -74,8 +76,7 @@ mek_group_levels <- c(
 # position covariates, so only the terms present are kept
 term_levels <- c(
     "treatment", "cell_count", "organoid_count", "cell_per_organoid_count",
-    "manhattan_distance_from_center", "cell_x_position", "cell_y_position",
-    "cell_z_position", "cell_z_depth"
+    "cell_x_position", "cell_y_position", "cell_z_position", "cell_z_depth"
 )
 
 mek_lm_df <- bind_rows(lapply(names(mek_group_paths), function(profile_label) {
