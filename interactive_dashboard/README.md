@@ -33,6 +33,8 @@ bash run_app.sh [port]     # default port 8501
 
 `streamlit_app.py` is an alias entry point for hosts that look for that exact filename (e.g. Streamlit Community Cloud); it re-execs `app.py`, which holds the real logic.
 
+PNG export needs a Chrome/Chromium browser on the host. `packages.txt` installs Debian's `chromium`, which brings the system libraries with it. There are two identical copies: Streamlit Community Cloud only reads the one in the repo root, while the devcontainer (and a Hugging Face Space made from this directory) reads the one here. Keep them in sync, with one package name per line and no comments.
+
 ## Justfile recipes
 
 | Recipe | What it does |
