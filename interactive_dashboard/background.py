@@ -132,7 +132,7 @@ SECTION_BACKGROUND = {
         "and consensus profiles for 2D and 3D. PCA "
         "(Principal Component Analysis) finds the few main patterns that explain "
         "most of the variation across many measurements. Columns "
-        "`PC0…PCn` are a sample's score on each of these patterns; the caption and "
+        "`PC0…PCn` are a sample's score on each of these patterns; the axis titles and "
         "scree plot show how much of the total variation each pattern captures. "
         "Use the X/Y component selectors to move between patterns."
     ),

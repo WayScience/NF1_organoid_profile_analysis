@@ -17,7 +17,9 @@ from data_io import (
     TREATMENT_MODEL_RESULTS,
     TWO_D_VS_THREE_D_RESULTS,
     load_dataset,
+    load_explained_variance,
     parquet_columns,
+    pc_label,
 )
 from palettes import TUMOR_TYPE_LOOKUP, humanize_label, order_for, palette_for
 from plots import (
@@ -701,7 +703,10 @@ def pcs_per_well_section(filters: Filters) -> None:
         df,
         "well",
         pc,
-        title=f"{humanize_label(name)}: mean {pc} per well",
+        title=(
+            f"{humanize_label(name)}: mean "
+            f"{pc_label(pc, load_explained_variance(path))} per well"
+        ),
         colorbar_title=f"Mean {pc}",
         colorscale="RdBu_r",
         zmid=0,
@@ -759,6 +764,7 @@ def pcs_vs_z_section(filters: Filters) -> None:
         else None
     )
     r = df[[pc, z]].corr().iloc[0, 1]
+    pc_name = pc_label(pc, load_explained_variance(path))
     fig = px.scatter(
         _sample(df),
         x=z,
@@ -767,8 +773,11 @@ def pcs_vs_z_section(filters: Filters) -> None:
         facet_col_wrap=4 if facet else 0,
         opacity=0.2,
         render_mode="webgl",
-        labels={z: z.replace("Location_", "").replace("_", " ")},
-        title=f"{humanize_label(name)}: {pc} vs Z (overall r = {r:.2f})",
+        labels={
+            z: z.replace("Location_", "").replace("_", " "),
+            pc: pc_name,
+        },
+        title=f"{humanize_label(name)}: {pc_name} vs Z (overall r = {r:.2f})",
     )
     fig.update_traces(marker=dict(size=3, color="#333333"))
     if facet:

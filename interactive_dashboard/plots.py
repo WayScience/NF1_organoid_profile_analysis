@@ -181,6 +181,7 @@ def explorer(
     height: int = 650,
     free_facet_axes: bool = False,
     lock_xy: bool = False,
+    labels: dict[str, str] | None = None,
 ) -> go.Figure | None:
     """Interactive plot with plot-type, axis, color, facet and subset controls.
 
@@ -200,6 +201,7 @@ def explorer(
         picker (PCA), letting X/Y range over every raw column -- including
         per-cell QC flags and pixel coordinates that leak through from the
         upstream profiles -- is more confusing than useful.
+    labels : display names for columns (axis titles, legend, hover).
     """
     kinds = kinds or PLOT_KINDS
     defaults = defaults or {}
@@ -295,7 +297,10 @@ def explorer(
         plot_df[color] = plot_df[color].astype(str)
 
     common = dict(
-        color=color, facet_col=facet, facet_col_wrap=facet_wrap if facet else 0
+        color=color,
+        facet_col=facet,
+        facet_col_wrap=facet_wrap if facet else 0,
+        labels=labels or {},
     )
     common.update(_palette_kwargs(plot_df, x, color, facet, shape))
     if not facet:
@@ -435,6 +440,7 @@ def _build(
             nbinsx=nbins,
             nbinsy=nbins,
             color_continuous_scale="Viridis",
+            labels=common["labels"],
         )
     raise ValueError(f"unknown plot type {kind}")
 

@@ -20,8 +20,10 @@ from data_io import (
     Dataset,
     load_barcode_platemap,
     load_dataset,
+    load_explained_variance,
     load_platemaps,
     parquet_columns,
+    pc_label,
     registry,
 )
 from palettes import (
@@ -340,12 +342,7 @@ def pca_section(filters: Filters) -> None:
     )
     path = datasets[label].path
     df = load_dataset(str(path))
-    variance_path = path.with_name(
-        path.name.replace("_embeddings", "_explained_variance")
-    )
-    variance = None
-    if variance_path.exists():
-        variance = pd.read_parquet(variance_path).iloc[0]
+    explained = load_explained_variance(path)
     x_col, y_col = st.columns(2)
     pcs = [c for c in df.columns if c.startswith("PC") and c[2:].isdigit()]
     x_pc = x_col.selectbox("X component", pcs, index=0, key="pca_x_pc")
@@ -365,13 +362,9 @@ def pca_section(filters: Filters) -> None:
         },
         title=label,
         lock_xy=True,
+        labels={pc: pc_label(pc, explained) for pc in (x_pc, y_pc)},
     )
-    if variance is not None:
-        explained = variance.rename(lambda n: n.replace("_explained_variance", ""))
-        st.caption(
-            f"Explained variance: {x_pc} {explained.get(x_pc, float('nan')):.1%}, "
-            f"{y_pc} {explained.get(y_pc, float('nan')):.1%}"
-        )
+    if explained is not None:
         scree = px.bar(
             x=explained.index,
             y=explained.values,

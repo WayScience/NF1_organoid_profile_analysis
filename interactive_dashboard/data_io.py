@@ -400,3 +400,23 @@ def all_filterable_paths() -> tuple[str, ...]:
         )
     ]
     return tuple(keep)
+
+
+def load_explained_variance(embeddings_path: pathlib.Path) -> pd.Series | None:
+    """Explained variance ratio per component (index ``PC0``, ``PC1``, ...) for a
+    PCA embeddings file, or None if its ``*_explained_variance`` file is missing."""
+    path = embeddings_path.with_name(
+        embeddings_path.name.replace("_embeddings", "_explained_variance")
+    )
+    if not path.exists():
+        return None
+    variance = pd.read_parquet(path).iloc[0]
+    return variance.rename(lambda name: name.removesuffix("_explained_variance"))
+
+
+def pc_label(pc: str, explained: pd.Series | None) -> str:
+    """Component name with its share of variance, e.g. ``PC0 (12.3% var)``; just the
+    name if the share is unknown. Kept short so it fits on faceted panels."""
+    if explained is None or pc not in explained:
+        return pc
+    return f"{pc} ({explained[pc]:.1%} var)"
