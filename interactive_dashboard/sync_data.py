@@ -27,15 +27,24 @@ DEFAULT_BUCKET = "lippincm/NF1_3D_organoid_data_viewing-storage"
 # (source path relative to the main repo's root, destination path relative to
 # data/, kind) -- "dir" copies the whole directory, "file" copies one file,
 # "glob:<pattern>" copies only the top-level files in that directory matching
-# the pattern. Kept in sync with data_io.py's EDA_RESULTS/VIABILITY_RESULTS/etc.
-MANIFEST: list[tuple[str, str, str]] = [
+# the pattern. The source may be a tuple of candidate paths: the first one that
+# exists is staged. Kept in sync with data_io.py's EDA_RESULTS/VIABILITY_RESULTS/etc.
+#
+# 6.technical_platemap_analysis has no results of its own: its plots read
+# 1.EDA's PCA embeddings and cell counts, which are already staged below.
+MANIFEST: list[tuple[str | tuple[str, ...], str, str]] = [
     ("1.EDA/results/umap", "eda/umap", "dir"),
     ("1.EDA/results/pca", "eda/pca", "dir"),
     ("1.EDA/results/correlation", "eda/correlation", "dir"),
     ("1.EDA/results/cell_counts", "eda/cell_counts", "dir"),
     ("1.EDA/results/neighbors", "eda/neighbors", "dir"),
     ("1.EDA/results/intensity", "eda/intensity", "dir"),
-    ("1.EDA/results/count_viability", "eda/count_viability", "dir"),
+    (
+        "1.EDA/results/mAP_vs_positive_controls",
+        "eda/mAP_vs_positive_controls",
+        "dir",
+    ),
+    ("2.2d_vs_3d_analysis/results", "2d_vs_3d", "dir"),
     (
         "3.viability_prediction_models/model_results",
         "viability_models",
@@ -47,25 +56,70 @@ MANIFEST: list[tuple[str, str, str]] = [
         "linear_modeling/variate_importance",
         "dir",
     ),
+    (
+        "4.linear_modeling/results/decomposed_variance",
+        "linear_modeling/decomposed_variance",
+        "dir",
+    ),
+    (
+        "4.linear_modeling/results/residual_diagnostics",
+        "linear_modeling/residual_diagnostics",
+        "dir",
+    ),
+    (
+        "4.linear_modeling/results/variate_vs_residual",
+        "linear_modeling/variate_vs_residual",
+        "dir",
+    ),
+    ("4.linear_modeling/results/top_models", "linear_modeling/top_models", "dir"),
+    (
+        "4.linear_modeling/results/variate_class_plots",
+        "linear_modeling/variate_class_plots",
+        "dir",
+    ),
+    (
+        "4.linear_modeling/results/explore_linear_models",
+        "linear_modeling/explore_linear_models",
+        "dir",
+    ),
     ("5.differential_analysis/results", "differential_analysis", "dir"),
+    (
+        # the module's notebooks still write to its pre-rename directory name
+        (
+            "7.treatment_predictive_model/model_results",
+            "6.treatment_predictive_model/model_results",
+        ),
+        "treatment_predictive_model",
+        "dir",
+    ),
     ("config/platemaps", "platemaps", "dir"),
     (
         "data/viabilities/combined_platemaps.parquet",
         "platemaps/combined_platemaps.parquet",
         "file",
     ),
-    # not read by the app yet -- staged ahead of a future 2D-vs-3D section
-    ("2.2d_vs_3d_analysis/results", "2d_vs_3d", "dir"),
-    ("6.technical_replicates/results", "technical_replicates", "dir"),
-    # not read by the app yet -- staged ahead of a future treatment-prediction section
-    (
-        "7.treatment_predictive_model/model_results",
-        "treatment_predictive_model",
-        "dir",
-    ),
 ]
 
-_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
+# rendered figures, re-runnable caches and model weights are never read by the
+# app; 2.2d_vs_3d_analysis keeps per-page PDFs and per-patient mAP caches next
+# to its results (kbet/cache *is* the kBET result, so only mAP/cache is skipped)
+_IGNORE = shutil.ignore_patterns(
+    "__pycache__", "*.pyc", "*.pdf", "*.png", "*.joblib", "_page_cache"
+)
+
+
+def _resolve_source(source_root: Path, src_rel: str | tuple[str, ...]) -> Path:
+    """The first candidate source that exists (or the first one, to report)."""
+    candidates = (src_rel,) if isinstance(src_rel, str) else src_rel
+    paths = [source_root / c for c in candidates]
+    return next((p for p in paths if p.exists()), paths[0])
+
+
+def _ignore(directory: str, names: list[str]) -> set[str]:
+    ignored = set(_IGNORE(directory, names))
+    if Path(directory).name == "mAP" and "cache" in names:
+        ignored.add("cache")
+    return ignored
 
 
 def _dir_size(path: Path) -> int:
@@ -74,8 +128,9 @@ def _dir_size(path: Path) -> int:
 
 def stage_from_main_repo(source_root: Path, data_dir: Path) -> None:
     """Copy only what data_io.py reads from ``source_root`` into ``data_dir``."""
-    for src_rel, dest_rel, kind in MANIFEST:
-        src = source_root / src_rel
+    for src_candidates, dest_rel, kind in MANIFEST:
+        src = _resolve_source(source_root, src_candidates)
+        src_rel = src.relative_to(source_root)
         dest = data_dir / dest_rel
         if kind == "dir":
             if not src.is_dir():
@@ -84,7 +139,7 @@ def stage_from_main_repo(source_root: Path, data_dir: Path) -> None:
             if dest.exists():
                 shutil.rmtree(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, dest, ignore=_IGNORE)
+            shutil.copytree(src, dest, ignore=_ignore)
             print(f"  staged dir:  {src_rel} -> data/{dest_rel}")
         elif kind == "file":
             if not src.is_file():

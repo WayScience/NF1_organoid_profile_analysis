@@ -9,8 +9,14 @@ import plotly.graph_objects as go
 import streamlit as st
 from background import subpanel_background
 from data_io import (
+    DECOMPOSED_VARIANCE_RESULTS,
     EDA_RESULTS,
     EXCLUDED_PATIENTS,
+    EXPLORE_LM_RESULTS,
+    RESIDUAL_DIAGNOSTICS_RESULTS,
+    TOP_MODELS_RESULTS,
+    VARIATE_CLASS_RESULTS,
+    VARIATE_VS_RESIDUAL_RESULTS,
     Dataset,
     load_barcode_platemap,
     load_dataset,
@@ -41,13 +47,17 @@ from plots import (
     ROW_TRACK_NAMES,
     annotated_significance_heatmap,
     apply_global_filters,
+    auto_defaults,
+    cluster_order,
     correlation_heatmap,
     explorer,
     local_subset,
+    matrix_heatmap,
     missing_notice,
     platemap_heatmap,
     png_download,
     regroup_combos_by_identity,
+    split_treatment_dose,
     upset_plot,
 )
 
@@ -705,6 +715,137 @@ def correlation_viability_section(filters: Filters) -> None:
     )
 
 
+def area_volume_section(filters: Filters) -> None:
+    """2D cell/organoid area vs 3D volume distributions (R script 9)."""
+
+    def defaults(label, df):
+        return {
+            "kind": "violin",
+            "x": _first(df, "treatment"),
+            "y": _first(df, "volume", "area"),
+            "color": _first(df, "patient_tumor"),
+        }
+
+    dataset_section(
+        registry()["area_volume"],
+        "area and volume",
+        filters,
+        defaults,
+        kinds=["violin", "box", "histogram", "bar"],
+    )
+
+
+MAP_POSITIVE_CONTROLS = {"Digoxin_1": "Digoxin", "Staurosporine_10": "Staurosporine"}
+MAP_DMSO_REFERENCE = "DMSO_1"
+_MAP_VS_RE = re.compile(r"^(?P<slug>.+)_inter_patient_mAP_vs_(?P<ref>.+)$")
+
+
+def map_positive_controls_section(filters: Filters) -> None:
+    """Inter-patient mAP of each treatment-dose against DMSO vs against a
+    positive control, and the full query x reference mAP heatmap (R script 18)."""
+    mdir = EDA_RESULTS / "mAP_vs_positive_controls"
+    files = (
+        sorted(mdir.glob("*_inter_patient_mAP_vs_*.parquet")) if mdir.exists() else []
+    )
+    index = {}
+    for f in files:
+        m = _MAP_VS_RE.match(f.stem)
+        if m:
+            index.setdefault(m["slug"], {})[m["ref"]] = f
+    if not index:
+        missing_notice("mAP vs positive controls")
+        return
+    slug = st.selectbox(
+        "Profile type", list(index), key="eda_map_slug", format_func=humanize_label
+    )
+    refs = index[slug]
+
+    def load(ref: str) -> pd.DataFrame:
+        df = pd.read_parquet(
+            refs[ref], columns=["Metadata_treatment_dose", "mean_average_precision"]
+        )
+        return df.assign(reference_group=ref)
+
+    controls = [r for r in MAP_POSITIVE_CONTROLS if r in refs]
+    if MAP_DMSO_REFERENCE in refs and controls:
+        subpanel_background("eda_map_scatter")
+        ref = st.radio(
+            "Positive control",
+            controls,
+            horizontal=True,
+            key="eda_map_ref",
+            format_func=MAP_POSITIVE_CONTROLS.get,
+        )
+        paired = (
+            load(MAP_DMSO_REFERENCE)
+            .rename(columns={"mean_average_precision": "dmso_mAP"})
+            .drop(columns="reference_group")
+            .merge(
+                load(ref)
+                .rename(columns={"mean_average_precision": "control_mAP"})
+                .drop(columns="reference_group"),
+                on="Metadata_treatment_dose",
+            )
+        )
+        paired = apply_global_filters(
+            split_treatment_dose(paired, "Metadata_treatment_dose"), filters
+        )
+        treatments = sorted(paired["treatment"].unique())
+        fig = px.scatter(
+            paired,
+            x="dmso_mAP",
+            y="control_mAP",
+            color="treatment",
+            symbol="dose",
+            color_discrete_map=palette_for("treatment", treatments) or {},
+            hover_data=["Metadata_treatment_dose"],
+            labels={
+                "dmso_mAP": "mAP vs DMSO reference",
+                "control_mAP": f"mAP vs {MAP_POSITIVE_CONTROLS[ref]} reference",
+            },
+            title=f"{humanize_label(slug)}: inter-patient mAP, DMSO vs "
+            f"{MAP_POSITIVE_CONTROLS[ref]} reference",
+        )
+        fig.add_shape(
+            type="line", x0=0, y0=0, x1=1, y1=1, line=dict(dash="dash", color="red")
+        )
+        fig.update_traces(marker=dict(size=11))
+        fig.update_layout(template="plotly_white", height=560)
+        st.plotly_chart(fig, width="stretch", key="eda_map_scatter_chart")
+        png_download(fig, "eda_map_scatter", f"{slug}_mAP_dmso_vs_{ref}")
+
+    st.divider()
+    subpanel_background("eda_map_heatmap")
+    long = pd.concat([load(r) for r in refs], ignore_index=True)
+    on_columns = st.radio(
+        "Reference treatment-dose on",
+        ["Columns", "Rows"],
+        horizontal=True,
+        key="eda_map_orient",
+    )
+    grid = long.pivot_table(
+        index="Metadata_treatment_dose",
+        columns="reference_group",
+        values="mean_average_precision",
+        aggfunc="first",
+    )
+    order = sorted(set(grid.index) | set(grid.columns))
+    grid = grid.reindex(index=order, columns=order)
+    if on_columns == "Rows":
+        grid = grid.T
+    fig = matrix_heatmap(
+        grid,
+        title=f"{humanize_label(slug)}: query vs reference mAP "
+        "(grey = a treatment-dose cannot be its own reference)",
+        colorbar_title="mAP",
+    )
+    fig.update_traces(zmin=0, zmax=1)
+    fig.update_xaxes(title_text="Reference" if on_columns == "Columns" else "Query")
+    fig.update_yaxes(title_text="Query" if on_columns == "Columns" else "Reference")
+    st.plotly_chart(fig, width="stretch", key="eda_map_heatmap_chart")
+    png_download(fig, "eda_map_heatmap", f"{slug}_mAP_query_vs_reference")
+
+
 EDA_SECTIONS = {
     "UMAP": umap_section,
     "PCA": pca_section,
@@ -712,9 +853,11 @@ EDA_SECTIONS = {
     "Consensus heatmaps": consensus_heatmaps_section,
     "Correlation vs viability": correlation_viability_section,
     "Cell counts": cell_counts_section,
+    "Area & volume": area_volume_section,
     "Neighbors": neighbors_section,
     "Intensity": intensity_section,
     "Count vs viability": count_viability_section,
+    "mAP vs positive controls": map_positive_controls_section,
 }
 
 
@@ -1474,12 +1617,178 @@ def lm_model_variates_section(filters: Filters) -> None:
     )
 
 
+def _parquet_tree(directory, exclude: tuple[str, ...] = ()) -> dict[str, Dataset]:
+    """Every parquet under ``directory`` keyed by its path relative to it
+    (without the suffix), skipping any path containing an ``exclude`` part."""
+    if not directory.exists():
+        return {}
+    out = {}
+    for f in sorted(directory.rglob("*.parquet")):
+        rel = f.relative_to(directory).with_suffix("").as_posix()
+        if not any(part in rel for part in exclude):
+            out[rel] = Dataset(rel, f)
+    return out
+
+
+# 4.variance_decomposition: result folder -> (label, explorer defaults)
+VARIANCE_DECOMPOSITION_RESULTS = {
+    "Variance by term": (
+        DECOMPOSED_VARIANCE_RESULTS,
+        {"kind": "box", "x": "term", "y": "pct_variance", "color": "term"},
+    ),
+    "Residual diagnostics": (RESIDUAL_DIAGNOSTICS_RESULTS, None),
+    "Variates that beat the residual": (VARIATE_VS_RESIDUAL_RESULTS, None),
+    "Top models": (TOP_MODELS_RESULTS, None),
+}
+
+
+def lm_variance_section(filters: Filters) -> None:
+    """Share of each model's variance explained by each term, residual
+    diagnostics, and the top models (4.variance_decomposition)."""
+    available = {
+        label: (directory, defaults)
+        for label, (directory, defaults) in VARIANCE_DECOMPOSITION_RESULTS.items()
+        if _parquet_tree(directory)
+    }
+    if not available:
+        missing_notice("variance decomposition")
+        return
+    view = st.radio("View", list(available), horizontal=True, key="lmvd_view")
+    directory, fixed = available[view]
+
+    def defaults(label, df):
+        if fixed and all(fixed[k] in df.columns for k in ("x", "y")):
+            return fixed
+        return auto_defaults(df)
+
+    dataset_section(_parquet_tree(directory), f"lmvd_{view}", filters, defaults)
+
+
+def _matrix_from_table(df: pd.DataFrame) -> pd.DataFrame:
+    """A saved ``reset_index()`` matrix -> numeric matrix indexed by the
+    ``|``-joined text columns (e.g. ``patient|treatment``)."""
+    label_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    values = df.drop(columns=label_cols)
+    if label_cols:
+        values.index = df[label_cols].astype(str).agg("|".join, axis=1)
+    return values
+
+
+def lm_variate_class_section(filters: Filters) -> None:
+    """Variate-class UpSets, clustermaps and treatment-only features
+    (7.calculate / 8.plot_variate_class_upsets_and_clustermap)."""
+    tags = (
+        sorted(p.name for p in VARIATE_CLASS_RESULTS.iterdir() if p.is_dir())
+        if VARIATE_CLASS_RESULTS.exists()
+        else []
+    )
+    if not tags:
+        missing_notice("variate class plots")
+        return
+    tag = st.selectbox("Run", tags, key="lmvc_tag", format_func=humanize_label)
+    tables = _parquet_tree(
+        VARIATE_CLASS_RESULTS / tag, exclude=("upset_intermediate", "_order")
+    )
+    if not tables:
+        missing_notice(f"variate class plots ({tag})")
+        return
+    matrices = [k for k in tables if k.endswith("_matrix")]
+    view = st.radio(
+        "View",
+        (["Clustermap"] if matrices else []) + ["Tables"],
+        horizontal=True,
+        key="lmvc_view",
+    )
+    if view == "Tables":
+        dataset_section(
+            {k: v for k, v in tables.items() if k not in matrices},
+            f"lmvc_{tag}",
+            filters,
+            lambda label, df: auto_defaults(df),
+        )
+        return
+
+    subpanel_background("lm_variate_clustermap")
+    name = st.selectbox(
+        "Matrix", matrices, key="lmvc_matrix", format_func=humanize_label
+    )
+    matrix = _matrix_from_table(pd.read_parquet(tables[name].path))
+    # as in the R clustermap: log1p, drop constant columns, column min-max scale
+    mat = np.log1p(matrix.astype(float))
+    mat = mat.loc[:, mat.nunique() > 1]
+    if mat.empty:
+        st.info("Every class column is constant; nothing to cluster.")
+        return
+    scaled = (mat - mat.min()) / (mat.max() - mat.min())
+    # the R plot uses the precomputed ward orders saved next to the matrix
+    stem = {"class_count_matrix": "counts", "class_fraction_matrix": "fractions"}
+    order_dir = VARIATE_CLASS_RESULTS / tag
+    prefix = f"clustermap_{stem.get(name, name)}"
+    row_path = order_dir / f"{prefix}_row_order.parquet"
+    col_path = order_dir / f"{prefix}_column_order.parquet"
+    rows, cols = list(scaled.index), list(scaled.columns)
+    if row_path.exists() and col_path.exists():
+        saved_rows = pd.read_parquet(row_path).iloc[:, 0].astype(str).tolist()
+        saved_cols = pd.read_parquet(col_path).iloc[:, 0].astype(str).tolist()
+        rows = [r for r in saved_rows if r in scaled.index] or rows
+        cols = [c for c in saved_cols if c in scaled.columns] or cols
+    else:
+        rows = [rows[i] for i in cluster_order(scaled.to_numpy(), "ward")]
+        cols = [cols[i] for i in cluster_order(scaled.to_numpy().T, "ward")]
+    fig = matrix_heatmap(
+        scaled.loc[rows, cols],
+        title=f"{humanize_label(tag)}: {humanize_label(name)} "
+        "(rows: patient | treatment, clustered)",
+        colorbar_title="column-scaled<br>log1p",
+    )
+    st.plotly_chart(fig, width="stretch", key="lmvc_clustermap")
+    png_download(fig, "lmvc_clustermap", f"{tag}_{name}_clustermap")
+
+
+_PLOT_DATA_RE = re.compile(r"^(?P<figure>.+?)__(?P<key>.+)$")
+
+
+def _figure_sort_key(name: str):
+    m = re.match(r"^(\d+)_", name)
+    return (int(m.group(1)) if m else 10**6, name)
+
+
+def lm_explore_section(filters: Filters) -> None:
+    """The 'haystack' exploration figures (9.explore / 10.plot_explore_linear_model_haystacks):
+    each figure's plotting table, saved as ``plot_data/<figure>__<table>.parquet``."""
+    plot_data = EXPLORE_LM_RESULTS / "plot_data"
+    files = sorted(plot_data.glob("*.parquet")) if plot_data.exists() else []
+    figures: dict[str, dict[str, Dataset]] = {}
+    for f in files:
+        m = _PLOT_DATA_RE.match(f.stem)
+        if m:
+            figures.setdefault(m["figure"], {})[m["key"]] = Dataset(m["key"], f)
+    if not figures:
+        missing_notice("linear-model exploration figures")
+        return
+    figure = st.selectbox(
+        "Figure",
+        sorted(figures, key=_figure_sort_key),
+        key="lmex_figure",
+        format_func=lambda n: re.sub(r"^(\d+)_", r"\1. ", n).replace("_", " "),
+    )
+    dataset_section(
+        figures[figure],
+        f"lmex_{figure}",
+        filters,
+        lambda label, df: auto_defaults(df),
+    )
+
+
 LINEAR_MODELING_SECTIONS = {
     "Volcano (effects vs significance)": lm_volcano_section,
     "Effect sizes": lm_effects_section,
     "Model fit": lm_fit_section,
+    "Variance decomposition": lm_variance_section,
     "UpSet (variate combinations)": lm_upset_section,
     "Unique variates per model": lm_model_variates_section,
+    "Variate classes & clustermap": lm_variate_class_section,
+    "Exploration figures": lm_explore_section,
 }
 
 

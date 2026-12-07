@@ -1040,6 +1040,207 @@ def platemap_heatmap(
     return fig
 
 
+def split_treatment_dose(
+    df: pd.DataFrame, col: str = "Metadata_treatment_dose"
+) -> pd.DataFrame:
+    """``Binimetinib_10`` -> ``treatment`` / ``dose`` columns (R's split_treatment_dose)."""
+    if df.empty:
+        return df.assign(treatment=pd.Series(dtype=str), dose=pd.Series(dtype=str))
+    # rpartition yields 3 columns even for values without "_"
+    head, sep, tail = (df[col].astype(str).str.rpartition("_")[i] for i in range(3))
+    return df.assign(
+        treatment=head.where(sep == "_", tail), dose=tail.where(sep == "_", "NA")
+    )
+
+
+PLATE_ROWS = list("ABCDEFGH")
+PLATE_COLUMNS = list(range(1, 13))
+_WELL_RE = r"^\s*([A-Ha-h])0*(\d{1,2})\s*$"
+
+
+def split_wells(wells: pd.Series) -> pd.DataFrame:
+    """``A1`` / ``A01`` / ``a01`` well ids -> ``plate_row`` (A-H) and
+    ``plate_column`` (1-12) columns; ids that don't parse become NaN."""
+    parts = wells.astype(str).str.extract(_WELL_RE)
+    return pd.DataFrame(
+        {
+            "plate_row": parts[0].str.upper(),
+            "plate_column": pd.to_numeric(parts[1], errors="coerce"),
+        },
+        index=wells.index,
+    )
+
+
+def _plate_grid(df: pd.DataFrame, well_col: str, value_col: str) -> np.ndarray:
+    """8 x 12 grid of the mean ``value_col`` per well (NaN for empty wells)."""
+    pos = split_wells(df[well_col])
+    grid = (
+        df.assign(**pos)
+        .dropna(subset=["plate_row", "plate_column"])
+        .pivot_table(
+            index="plate_row",
+            columns="plate_column",
+            values=value_col,
+            aggfunc="mean",
+        )
+        .reindex(index=PLATE_ROWS, columns=PLATE_COLUMNS)
+    )
+    return grid.to_numpy(dtype=float)
+
+
+def well_plate_heatmap(
+    df: pd.DataFrame,
+    well_col: str,
+    value_col: str,
+    title: str = "",
+    colorbar_title: str | None = None,
+    colorscale="Viridis",
+    zmid: float | None = None,
+    panel_col: str | None = None,
+    n_cols: int = 3,
+) -> go.Figure:
+    """96-well plate view of the per-well mean of ``value_col`` (row A at the
+    top, like ``platetools::raw_map``). With ``panel_col``, one plate per
+    value of that column (e.g. one per patient), all on a shared color scale."""
+    panels = (
+        sorted(df[panel_col].dropna().astype(str).unique(), key=_natural_key)
+        if panel_col
+        else [None]
+    )
+    grids = [
+        _plate_grid(
+            df if p is None else df[df[panel_col].astype(str) == p],
+            well_col,
+            value_col,
+        )
+        for p in panels
+    ]
+    finite = np.concatenate([g[np.isfinite(g)] for g in grids] or [np.array([])])
+    zmin, zmax = (
+        (float(finite.min()), float(finite.max())) if finite.size else (None, None)
+    )
+    if zmid is not None and finite.size:
+        half = max(abs(zmax - zmid), abs(zmid - zmin))
+        zmin, zmax = zmid - half, zmid + half
+    n_cols = min(n_cols, len(panels))
+    n_rows = -(-len(panels) // n_cols)
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=[p for p in panels] if panel_col else None,
+        horizontal_spacing=0.05,
+        vertical_spacing=0.12 if n_rows > 1 else 0.05,
+    )
+    for k, grid in enumerate(grids):
+        r, c = divmod(k, n_cols)
+        fig.add_trace(
+            go.Heatmap(
+                z=grid,
+                x=[str(c) for c in PLATE_COLUMNS],
+                y=PLATE_ROWS,
+                colorscale=colorscale,
+                zmin=zmin,
+                zmax=zmax,
+                showscale=k == 0,
+                colorbar=dict(title=colorbar_title or value_col),
+                xgap=2,
+                ygap=2,
+                hovertemplate="%{y}%{x}<br>%{z:.3g}<extra></extra>",
+            ),
+            row=r + 1,
+            col=c + 1,
+        )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_xaxes(side="top")
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        plot_bgcolor="#d9d9d9",
+        height=max(340, 300 * n_rows + 60),
+    )
+    return fig
+
+
+def matrix_heatmap(
+    matrix: pd.DataFrame,
+    title: str = "",
+    colorbar_title: str = "",
+    colorscale="Viridis",
+    zmid: float | None = None,
+    show_values: bool = False,
+) -> go.Figure:
+    """Plain labelled heatmap of a (rows x columns) numeric DataFrame."""
+    fig = go.Figure(
+        go.Heatmap(
+            z=matrix.to_numpy(dtype=float),
+            x=[str(c) for c in matrix.columns],
+            y=[str(i) for i in matrix.index],
+            colorscale=colorscale,
+            zmid=zmid,
+            colorbar=dict(title=colorbar_title),
+            texttemplate="%{z:.2f}" if show_values else None,
+            hovertemplate="%{y}<br>%{x}<br>%{z:.3g}<extra></extra>",
+        )
+    )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_xaxes(tickangle=-45)
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        plot_bgcolor="#d9d9d9",
+        height=max(420, min(2400, 16 * len(matrix) + 220)),
+    )
+    return fig
+
+
+def cluster_order(values: np.ndarray, method: str = "average") -> list[int]:
+    """Hierarchical-clustering leaf order of the rows of ``values`` (NaN -> 0),
+    or the original order when there are too few rows to cluster."""
+    n = values.shape[0]
+    if n < 3:
+        return list(range(n))
+    try:
+        return leaves_list(linkage(np.nan_to_num(values), method=method)).tolist()
+    except Exception:
+        return list(range(n))
+
+
+def auto_defaults(df: pd.DataFrame) -> dict:
+    """Reasonable explorer defaults for a table we know nothing about: a
+    scatter of the first two numeric columns, or a bar / histogram of the
+    first numeric one, colored by the first low-cardinality text column."""
+    numeric = [
+        c
+        for c in numeric_columns(df)
+        if not c.lower().endswith(("index", "_id", "rank"))
+    ] or numeric_columns(df)
+    text = [
+        c
+        for c in df.columns
+        if c not in numeric
+        and not pd.api.types.is_list_like(df[c].iloc[0] if len(df) else None)
+    ]
+    low_card = [c for c in text if 1 < df[c].nunique() <= 30]
+    many = [c for c in text if df[c].nunique() > 1]
+    if len(numeric) >= 2:
+        return {
+            "kind": "scatter",
+            "x": numeric[0],
+            "y": numeric[1],
+            "color": low_card[0] if low_card else None,
+        }
+    if numeric and many:
+        return {
+            "kind": "bar",
+            "x": many[0],
+            "y": numeric[0],
+            "color": next((c for c in low_card if c != many[0]), None),
+        }
+    if numeric:
+        return {"kind": "histogram", "x": numeric[0]}
+    return {}
+
+
 def correlation_heatmap(
     matrix: np.ndarray,
     labels: list[str],

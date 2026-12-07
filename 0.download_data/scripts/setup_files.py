@@ -45,13 +45,29 @@ if not shippable_zip_path.exists():
     )
 
 
-# In[4]:
+# In[ ]:
 
 
 unpack_dir = pathlib.Path(f"{root_dir}/data/").resolve(strict=False)
-# check if unpack_dir is empty or not
-if not OVERWRITE:
-    print("Data directory is not empty and OVERWRITE is False. Skipping unpacking.")
-else:
-    # unzip the shippable_dir.zip file to the data directory
+# the analyses need both profile trees; a partial data/ (e.g. only a few
+# consensus files) is not enough, so unpack whenever either one is missing
+required_dirs = [
+    unpack_dir / "profiles_2D",
+    unpack_dir / "profiles_3D" / "all_patients" / "1.feature_selected_profiles",
+]
+missing = [d for d in required_dirs if not d.is_dir()]
+if missing or OVERWRITE:
+    reason = (
+        "OVERWRITE is True" if OVERWRITE else f"missing {[d.name for d in missing]}"
+    )
+    print(f"Unpacking {shippable_zip_path.name} into data/ ({reason})...")
     shutil.unpack_archive(shippable_zip_path, unpack_dir, "zip")
+else:
+    print(
+        "Data directory already has the profiles and OVERWRITE is False. Skipping unpacking."
+    )
+still_missing = [d for d in required_dirs if not d.is_dir()]
+if still_missing:
+    raise FileNotFoundError(
+        f"After unpacking, data/ is still missing {[d.name for d in still_missing]}"
+    )

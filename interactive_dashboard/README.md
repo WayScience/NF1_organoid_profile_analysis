@@ -10,7 +10,7 @@ pinned: false
 
 # NF1 organoid profile data viewer
 
-Interactive dashboard for exploring the NF1 organoid profiling analysis: drug/plate layout, EDA (UMAP, PCA, correlation, cell counts, area & volume, neighbors, intensity), linear-modeling results (volcano, effect sizes, model fit, UpSet, variate significance), and differential analysis against DMSO (morphology and viability, viability by tumor type, plate-position checks, MEK signatures).
+Interactive dashboard for exploring the NF1 organoid profiling analysis: drug/plate layout, EDA (UMAP, PCA, correlation, cell counts, area & volume, neighbors, intensity, mAP vs positive controls), linear-modeling results (volcano, effect sizes, model fit, variance decomposition, UpSet, variate significance, variate classes, exploration figures), differential analysis against DMSO (morphology and viability, viability by tumor type, plate-position checks, MEK signatures), 2D vs 3D comparisons (feature correlation, mAP and distance, entropy, kBET, sparse CCA), plate layout QC (PCs and counts per well, PCs vs Z), and treatment prediction (binary control and multiclass classifiers). Every plot is drawn from the intermediate results tables, not from the rendered figures.
 
 ## Running the app
 
@@ -52,7 +52,7 @@ Notes:
 - Recipes call `uv run python3 sync_data.py ...`, so run `./uv_setup.sh` in the repo root once first so `huggingface_hub` is available in `.venv`.
 
 ## Layout
-- Two pages: `Biological` (`Overview`, `EDA`, `Linear modeling`, `Treatment vs DMSO`) and `Technical` (`QC checks`; `Viability prediction` is implemented in `sections.py` but hidden from the tab bar for now -- see the comment in `app.py`). Each module within a page is a tab.
+- Two pages: `Biological` (`Overview`, `EDA`, `Linear modeling`, `Treatment vs DMSO`) and `Technical` (`QC checks`, `2D vs 3D`, `Plate layout QC`, `Treatment prediction`; `Viability prediction` is implemented in `sections.py` but hidden from the tab bar for now -- see the comment in `app.py`). Each module within a page is a tab.
 - One section per analysis type (pick it with the radio buttons; only the selected section loads its data). `Treatment vs DMSO` has three: `Viability heatmap` (shared), and `Organoid` and `Single cell`, each with its own morphology heatmap, morphology vs viability scatters, and MEK plots. `QC checks` has `Organoid` and `Single cell`, each with the plate-position and well-correlation-to-DMSO checks for that compartment, using the same plot types as the R figures in `5.differential_analysis/scripts/`.
 - Every plot lets you choose plot type, X, Y and **color** by any column, and **facet** by any categorical column. **Shape** (scatter only) is limited to `dose` and `tumor_type`. You can also **subset** rows by any metadata column (keep or exclude values).
 - Scatter plots that are faceted have "show all points in every facet (grey)" checked by default, under **Appearance**. Untick it to show only each facet's own points.
@@ -73,10 +73,13 @@ just download_data_from_hf_bucket  # bucket -> data/               (= uv run pyt
 | Module | Read from |
 |---|---|
 | Overview | `data/platemaps/*` |
-| EDA | `data/eda/{umap,pca,correlation,cell_counts,neighbors,intensity}` |
+| EDA | `data/eda/{umap,pca,correlation,cell_counts,neighbors,intensity,area_vs_volume,mAP_vs_positive_controls}` |
 | Viability prediction | `data/viability_models/combined_*.parquet` |
-| Linear modeling | `data/linear_modeling/{models,variate_importance}` |
+| Linear modeling | `data/linear_modeling/{models,variate_importance,decomposed_variance,residual_diagnostics,variate_vs_residual,top_models,variate_class_plots,explore_linear_models}` |
 | Treatment vs DMSO | `data/differential_analysis/*.parquet` (all tables from `5.differential_analysis/results/`) |
+| 2D vs 3D | `data/2d_vs_3d/{correlation,mAP,distance_metrics,entropy,kbet,sparse_cca}` |
+| Plate layout QC | `data/eda/pca/*_embeddings.parquet` and `data/eda/cell_counts/organoid_cell_counts.parquet` (6.technical_platemap_analysis has no results of its own) |
+| Treatment prediction | `data/treatment_predictive_model/*.parquet` |
 
 A section whose results aren't present shows which script, in the main repo, produces them -- it never crashes the app.
 
@@ -87,7 +90,8 @@ A section whose results aren't present shows which script, in the main repo, pro
 - `sync_data.py`: moves the trimmed data above between the main repo, `data/`, and the HF Bucket (both directions); `MANIFEST` lists what is copied.
 - `streamlit_app.py`: alias entry point; re-execs `app.py`.
 - `app.py`: page, sidebar filters, tabs.
-- `sections.py`: one function per analysis type.
+- `sections.py`: one function per analysis type (Overview, EDA, Linear modeling, Treatment vs DMSO, QC checks).
+- `technical_sections.py`: the same for 2D vs 3D, Plate layout QC and Treatment prediction.
 - `plots.py`: generic plot explorer (subset / color / facet / shape controls, heatmaps, PNG export).
 - `data_io.py`: paths, dataset registry, metadata harmonization.
 - `palettes.py`: colors/orders ported from the R plotting theme, and `humanize_label()` for dropdown display names.

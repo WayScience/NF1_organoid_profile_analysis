@@ -49,7 +49,12 @@ tab20_palette_for_patients <- c(
     "#17becf", "#9edae5"
 )
 
-profile_pairs <- data.frame(
+# Script 9 runs each pair twice -- 3D profiles aggregated from feature-selected
+# single cells (from_fs) and from normalized single cells (from_norm) -- and
+# appends the mode to the slug, so expand the pairs the same way here.
+modes <- c("from_fs", "from_norm")
+mode_labels <- c(from_fs = "from FS", from_norm = "from norm")
+base_profile_pairs <- data.frame(
     label = c(
         "Organoid - Handcrafted",
         "Organoid - Deep Learning (SAM-Med3D)",
@@ -68,6 +73,14 @@ profile_pairs <- data.frame(
     ),
     stringsAsFactors = FALSE
 )
+
+profile_pairs <- do.call(rbind, lapply(modes, function(m) {
+    data.frame(
+        label = paste0(base_profile_pairs$label, " (", mode_labels[[m]], ")"),
+        slug = paste0(base_profile_pairs$slug, "_", m),
+        stringsAsFactors = FALSE
+    )
+}))
 
 plot_pair <- function(label, slug, results_dir, figures_dir) {
     canonical_scores <- arrow::read_parquet(file.path(results_dir, paste0(slug, "_canonical_scores.parquet")))
