@@ -5,6 +5,7 @@
 #
 # Compare each 3D feature's Shannon entropy (notebook 6) with how much information it shares with 2D (notebook 6b).
 # For every 3D feature, the y-axis is the information coefficient of correlation $r_I$ with its best-matching 2D feature from `REFERENCE_PROJECTION`.
+# The best match is corrected with the within-patient null (`PRIMARY_NULL`), so it measures what the feature shares with 2D beyond patient identity.
 # The x-axis is that 3D feature's Shannon entropy (bits, 50 histogram bins).
 #
 # Each resolution (organoid, single-cell) gets one PDF at 600 dpi, with one 2D density heatmap per page: one page per stage × 3D profile type.
@@ -52,6 +53,7 @@ RESOLUTIONS = {"organoid": "Organoid", "sc": "Single-Cell"}
 STAGES = {"normal": "Normalized", "fs": "Feature-selected", "agg": "Aggregated"}
 AGG_MODES = {"none": "", "from_fs": " (from FS)", "from_norm": " (from Norm)"}
 REFERENCE_PROJECTION = "MIP"  # 2D side of the best-match r_I, as in notebook 7b
+PRIMARY_NULL = "patient"  # null of the best-match r_I, as in notebook 7b
 N_BINS = 40  # bins per axis of the 2D histogram
 ENTROPY_MAX_BITS = np.log2(50)  # 50 histogram bins in notebook 6
 FONT_SIZES = {"title": 18, "label": 16, "tick": 14, "legend": 14}
@@ -82,6 +84,7 @@ def join_entropy_mi(mi_df: pd.DataFrame, entropy_df: pd.DataFrame) -> pd.DataFra
         (mi_df["comparison_type"] == "2D vs 3D")
         & (mi_df["modality"] == "3D")
         & (mi_df["group_label_2d"] == REFERENCE_PROJECTION)
+        & (mi_df["null_type"] == PRIMARY_NULL)
     ]
     joined = mi_3d.merge(
         entropy_df, on=["profile_3d", "feature_name"], how="left", validate="1:1"

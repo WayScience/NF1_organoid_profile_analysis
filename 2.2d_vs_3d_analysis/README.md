@@ -15,7 +15,7 @@ Notebooks are numbered in the order they should be run.
 | `4.calculate_mAP.ipynb` | Computes mean average precision (mAP) for intra- and inter-patient retrieval, for every profile type. |
 | `5.plot_metrics_and_mAP.ipynb` | Plots mAP and distance metrics for every profile type and 2D-vs-3D pair, combined into PDFs. |
 | `6.calculate_shannon_entropy.ipynb` | Computes per-feature Shannon entropy for 2D and 3D profiles. See [Shannon entropy](#shannon-entropy) below. |
-| `6b.calculate_mutual_information.ipynb` | Computes mutual information between paired 2D and 3D profiles, for the whole profile and for every 2D × 3D feature pair. See [Mutual information](#mutual-information) below. |
+| `6b.calculate_mutual_information.ipynb` | Computes mutual information between paired 2D and 3D profiles at the group, well, FOV and organoid level, for the whole profile and for every 2D × 3D feature pair. See [Mutual information](#mutual-information) below. |
 | `7.plot_shannon_entropy.ipynb` | Plots Shannon entropy distributions comparing 2D vs. 3D profiles. See [Shannon entropy](#shannon-entropy) below. |
 | `7b.plot_mutual_information.ipynb` | Plots the 2D–3D mutual information from notebook 6b as heatmaps, violins and redundancy fractions. See [Mutual information](#mutual-information) below. |
 | `8.kbet_analysis.ipynb` | Runs kBET to test whether patient identity or treatment drives local structure in feature space. |
@@ -103,56 +103,76 @@ Here it answers whether 2D and 3D profiles measure the same thing or different t
 High MI means 2D already captures what 3D measures. Low MI means 3D adds information that 2D does not have.
 
 ### Pairing 2D and 3D
-MI needs paired samples. Cells and organoids are segmented separately in 2D and 3D, so they cannot be matched one to one.
-Profiles are therefore paired at the group level:
+MI needs paired samples: the same unit measured in 2D and 3D. Every comparison is run at up to four pairing levels:
 
-1. Each profile is collapsed to the median of every feature per patient/tumor × treatment × dose.
-2. The 2D and 3D groups are inner-joined on those keys.
-3. Only matching resolutions (organoid ↔ organoid, single cell ↔ single cell) and stages (normal, fs, agg) are compared. The 2D `agg` stage is compared with both 3D aggregation modes (`from_fs`, `from_norm`).
+| Level | Unit | Available for |
+|---|---|---|
+| `group` | median per patient/tumor × treatment × dose (all replicates pooled) | all stages |
+| `well` | median per replicate well | all stages |
+| `fov` | median per field of view | organoid normal and fs |
+| `object` | single organoids matched by position | organoid normal and fs |
 
-The 2D and 3D files use different metadata column names. `JOIN_KEY_CANDIDATES` lists the names tried for each key.
-Numeric keys are formatted before the join, because 2D stores dose as an integer (`1`) and 3D as a float (`1.0`).
-Comparisons with fewer than 10 paired groups are skipped.
+- The `group` level averages away all heterogeneity within a condition. The finer levels keep it.
+- For the `object` level, 2D and 3D organoids in the same FOV are paired when each is the other's nearest neighbour and their centres are at most 50 px apart.
+  The 2D projections share the pixel grid of the 3D stacks. 2D centres come from the per-patient `4.annotated` files, because the `all_patients` profiles hold normalized centres.
+- Single cells are paired at the `group` and `well` levels only. The 2D single-cell profiles have no FOV column, and one projected 2D cell has no unique 3D partner.
+- Only matching resolutions and stages are compared. The 2D `agg` stage is compared with both 3D aggregation modes (`from_fs`, `from_norm`).
+- `JOIN_KEY_CANDIDATES` lists the column names tried for each key. Numeric keys are formatted before the join (2D dose `1`, 3D dose `1.0`), FOV names are normalized (`C2-1` → `C2_1`), and rows with a missing key are dropped.
+- A level is skipped when it has fewer than 10 paired units or no usable features on one side.
 
 ### How is it computed?
 MI is estimated with the Kraskov–Stögbauer–Grassberger (KSG) k-nearest-neighbour estimator (`k = 3`), not with histogram bins.
 The notebook checks the estimator against the exact MI of simulated Gaussian data.
 
-1. **Whole-profile MI.** Each side is reduced to its top `c` principal components (`c` = 2, 5 and 10), and MI is estimated between the two sets of PCs.
-   This is a lower bound on the MI of the full profiles. Several values of `c` show whether the result depends on that choice.
-2. **Permutation null.** The 3D rows are shuffled 200 times to give a null distribution. This gives a p-value and a bias-corrected MI (`mi_corrected_bits`).
-3. **Per-feature MI.** MI is estimated for every 2D feature × 3D feature pair. The 95th percentile of a shuffled-row null is the threshold for "more than chance".
-   A feature is **redundant** if its best match in the other modality is above that threshold.
+1. **Whole-profile MI.** Each side is reduced to its top `c` principal components (`c` = 2, 5 and 10), and MI is estimated between the two sets of PCs (multivariate KSG, implemented in the notebook).
+   For the population MI, the top PCs cannot share more than the full profiles (data processing inequality). The reported estimates have finite-sample bias and variance, so they can lie above or below the population MI.
+   At about 290 paired groups, KSG underestimates MI strongly at `c` = 10, so `c` = 2 and 5 are the most reliable.
+2. **Nulls.** The 3D rows are shuffled and MI is estimated again, which gives a p-value and a corrected MI (`mi_corrected_bits`). Each null shuffles within different strata:
+   - `global`: across all units. Measures any shared information.
+   - `patient`: only within the same patient/tumor. Measures shared information beyond patient identity. **This is the main result**, because both modalities separate patients.
+   - `condition`: only within the same patient × treatment × dose (`well`, `fov` and `object` levels). Measures shared heterogeneity between replicates.
+   - `well`: only within the same well (`fov` and `object` levels).
+3. **Missing data.** The whole-profile MI is computed twice: with median imputation, and with complete cases only (no imputation). A result worth reporting should hold under both.
+4. **Per-feature MI.** At the `group` level, MI is estimated for every 2D feature × 3D feature pair with scikit-learn's `mutual_info_regression`.
+   Each feature's best match in the other modality is tested against the null of the same maximum (the best match of the shuffled feature), with the `patient` null (3D rows shuffled within each patient).
+   The p-values are BH-adjusted across features. A feature is **redundant** if its adjusted p-value is below 0.05.
 
 All MI values are in bits. They are also reported as the information coefficient of correlation, `r_I = sqrt(1 - 2^(-2 * MI))`, which runs from 0 (independent) to 1 (same information).
 
 ### Outputs
-- `all_profile_mi.parquet`: one row per comparison × `c`, with `mi_corrected_bits`, `info_correlation`, `p_value` and the explained variance of each side.
-- `all_feature_mi_summary.parquet`: one row per feature, with its best match in the other modality, `max_mi_bits`, `max_info_correlation` and `redundant`.
-- `*_feature_mi.parquet`: the full 2D × 3D MI matrix per comparison, in long format.
+- `all_profile_mi.parquet`: one row per comparison × `level` × `missing_data` × `c` × `null_type`, with `mi_corrected_bits`, `info_correlation`, `p_value` and the explained variance of each side.
+- `all_feature_mi_summary.parquet`: one row per feature (`null_type` = `patient`), with its best match in the other modality, `max_mi_bits`, `max_info_correlation`, `p_value`, `q_value` and `redundant`.
+- `*_feature_mi_v3.parquet`: the full 2D × 3D MI matrix per comparison, in long format.
 
 The notebook shows progress bars for the comparisons, the permutation nulls and the per-feature matrix.
 Each comparison and the combined tables are cached (see [Caching](#caching)), so a rerun only computes comparisons whose inputs or code changed.
+To resume an interrupted run without checking fingerprints, set `MI_SKIP_EXISTING=1`. It reuses every output file that exists, so it can return stale results.
 
 ### Statistical tests
 Notebook 7b runs the tests:
-- Whole-profile permutation p-values are Benjamini-Hochberg adjusted within each resolution.
-- 3D profile types are compared on the best-match `r_I` of their features, using pairwise two-sided Mann-Whitney U tests with BH-adjusted p-values.
+- Whole-profile permutation p-values are Benjamini-Hochberg adjusted within each resolution, level and null.
+- 3D profile types are compared on the best-match `r_I` of their features (within-patient null), using pairwise two-sided Mann-Whitney U tests with BH-adjusted p-values.
 - Cliff's delta is the effect size, from -1 to 1. A positive value means the column 3D type shares more information with 2D than the row 3D type.
 
 Results are saved in `results/mutual_information_stats/`.
 
 ### Caveats
-- Aggregation removes cell-to-cell variation. The results describe agreement on group-level phenotypes, not on single cells or organoids.
-- KSG is biased downward when MI or dimension is large compared with the number of samples. Compare estimates made with the same `c` and a similar number of paired groups.
+- The `group` and `well` levels describe agreement on aggregated phenotypes. The `object` level covers only the organoids that could be matched.
+- KSG is biased downward when MI or dimension is large compared with the number of samples. Compare estimates made with the same `c` and a similar number of paired units.
 - Per-feature MI is pairwise. A 3D feature that a combination of 2D features predicts, but no single 2D feature does, is not marked redundant.
 - Features within a set are not independent, so per-feature p-values are optimistic. Use Cliff's delta to judge how large a difference is.
 - The 2D projections are made from the same 3D image stacks, so some shared information is guaranteed. The more useful signal is how much of 3D is **not** shared.
 
 ### Graphs
 One PDF per resolution (organoid, single-cell):
-- Page 1: one heatmap per stage of whole-profile `r_I`, with 3D types as rows and 2D projections as columns. Each cell shows the range across all values of `c`, and stars show BH-adjusted p-values.
-- One page per stage for per-feature MI:
-  - Top: violin + boxplot of the best-match `r_I` of each 3D feature, for every 3D type × 2D projection.
-  - Middle: fraction of redundant features in each direction (3D explained by 2D, and 2D explained by 3D).
-  - Bottom: lower-triangle heatmap of pairwise Cliff's delta between 3D types, with BH-adjusted significance stars.
+- One page per stage: whole-profile `r_I` (5 PCs) against pairing level for each 3D type, beyond patient (solid) and any shared (dashed), with the controls in grey.
+- One page per stage: every method against every other, as two matrices (whole-profile `r_I`, and the share of one method's features that another method explains well).
+- One page: `r_I` with median imputation against complete cases only.
+- Three pages per stage for per-feature MI (within-patient null):
+  - Violin + boxplot of how well the closest single 2D feature matches each 3D feature (`r_I`), for every 3D type × 2D projection.
+  - Share of features whose closest match in the other profile is stronger than chance (BH-adjusted), in both directions.
+    This means *detectably related*, not duplicated: with ~290 paired groups, weak matches can count.
+  - Share of features whose closest match has `r_I` ≥ 0.5 (well explained), in both directions. This does not depend on sample size.
+  - Each point on the two share pages is one comparison: the share is taken across features, and each feature's MI uses all paired groups.
+- One page: the control comparisons, feature by feature.
+- Every page has a caption that explains its axes. The pairwise Mann-Whitney tests between 3D types are saved to parquet, not plotted.
