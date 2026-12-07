@@ -60,7 +60,7 @@ Notes:
 - Scatter plots that are faceted have "show all points in every facet (grey)" checked by default, under **Appearance**. Untick it to show only each facet's own points.
 - The sidebar holds shared subset filters (patient, treatment, dose, class, target, therapeutic category, MoA, tumor type, well, image mode, modality) that apply to every plot whose table has that column.
 - Metadata column names are harmonized (`Metadata_Experiment_Treatment` and `Metadata_treatment` both become `treatment`; see `data_io.CANONICAL_COLUMNS`).
-- "Prepare PNG (600 dpi)" saves the current figure as a PNG.
+- "Prepare PNG" saves the current figure as a PNG at the selected dpi (200, 300, 400, 500 or 600; default 300).
 
 ## Data
 This repo ships **code only** -- the precomputed results live in an HF Bucket, not in git (`data/` is `.gitignore`'d on purpose). `sync_data.py` moves data between the main analysis repo, `data/`, and that bucket:

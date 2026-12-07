@@ -16,7 +16,8 @@ from scipy.spatial.distance import pdist, squareform
 NONE = "(none)"
 MAX_FACETS = 30
 CONTINUOUS_MIN_UNIQUE = 12
-PNG_DPI = 600
+PNG_DPI_OPTIONS = (200, 300, 400, 500, 600)
+PNG_DPI_DEFAULT = 300
 CSS_DPI = 96  # plotly lays figures out at 96 px per inch
 PLOT_KINDS = ["scatter", "box", "violin", "histogram", "bar", "heatmap"]
 FONT_SIZE = 16
@@ -132,22 +133,32 @@ def _install_chrome_for_kaleido() -> None:
 
 
 def png_download(fig: go.Figure, key: str, filename: str) -> None:
-    """Render a 600 dpi PNG on demand (only PNG is offered, per project convention)."""
-    if not st.button("Prepare PNG (600 dpi)", key=f"{key}_png_prep"):
+    """Render a PNG on demand at the chosen dpi (only PNG is offered, per project
+    convention)."""
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        dpi = st.selectbox(
+            "PNG dpi",
+            PNG_DPI_OPTIONS,
+            index=PNG_DPI_OPTIONS.index(PNG_DPI_DEFAULT),
+            key=f"{key}_png_dpi",
+            width=120,
+        )
+        prepare = st.button("Prepare PNG", key=f"{key}_png_prep")
+    if not prepare:
         return
     width = int(fig.layout.width or 1000)
     height = int(fig.layout.height or 700)
     try:
         with st.spinner("Rendering PNG..."):
             png = fig.to_image(
-                format="png", width=width, height=height, scale=PNG_DPI / CSS_DPI
+                format="png", width=width, height=height, scale=dpi / CSS_DPI
             )
     except Exception as first_err:  # most likely: kaleido has no Chrome yet
         try:
             with st.spinner("First PNG export: installing Chrome for Kaleido..."):
                 _install_chrome_for_kaleido()
                 png = fig.to_image(
-                    format="png", width=width, height=height, scale=PNG_DPI / CSS_DPI
+                    format="png", width=width, height=height, scale=dpi / CSS_DPI
                 )
         except Exception as retry_err:
             st.error(
@@ -158,7 +169,7 @@ def png_download(fig: go.Figure, key: str, filename: str) -> None:
     st.download_button(
         "Download PNG",
         png,
-        file_name=f"{filename}.png",
+        file_name=f"{filename}_{dpi}dpi.png",
         mime="image/png",
         key=f"{key}_png_dl",
     )
