@@ -13,7 +13,14 @@ conda deactivate
 # deactivate any existing venv environment
 deactivate 2>/dev/null
 
+# stop at the first failed step, so the figure is never assembled from missing or old panels
+set -e
+
+uv run python "$git_root"/figures/assembled_figure_3/scripts/calculate_pca_and_baseline.py
 uv run python "$git_root"/figures/assembled_figure_3/scripts/umap_image_frame.py
 uvr run "$git_root"/figures/assembled_figure_3/scripts/heatmap_panel.r
+uvr run "$git_root"/figures/assembled_figure_3/scripts/pca_panel.r
+uvr run "$git_root"/figures/assembled_figure_3/scripts/baseline_panel.r
+uvr run "$git_root"/figures/assembled_figure_3/scripts/sc_pca_panel.r
 uvr run "$git_root"/figures/assembled_figure_3/scripts/assembled_figure_3.r
 

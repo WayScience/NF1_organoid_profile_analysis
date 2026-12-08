@@ -58,34 +58,15 @@ pad_image_to_aspect <- function(img, target_aspect, gravity = "center") {
     )
 }
 
-embed_png_panel <- function(path, target_aspect = NULL, gravity = "center") {
-    #' Reads a saved PNG, trims its (mostly white) border margin, and wraps
-    #' it as a patchwork-compatible panel that exactly fills its grid cell
+embed_pdf_page_panel <- function(path, page, target_aspect = NULL, gravity = "center") {
+    #' Rasterizes one page of a PDF, trims its (mostly white) border margin, and
+    #' wraps it as a patchwork-compatible panel that exactly fills its grid cell
     #' (unit(1, "npc") width/height). Filling a cell only avoids distortion
     #' when the cell's aspect matches the image's, so pass `target_aspect`
     #' (the cell's width/height) to letterbox-pad the trimmed image to that
     #' aspect first: the plot then keeps its proportions and any leftover
     #' space in the cell becomes whitespace (placed per `gravity`) instead
-    #' of stretch.
-    if (!file.exists(path)) {
-        stop(
-            "missing ", path, " - run the notebook that saves this figure first."
-        )
-    }
-    img <- pad_image_to_aspect(
-        magick::image_trim(magick::image_read(path)), target_aspect, gravity
-    )
-    wrap_elements(
-        full = grid::rasterGrob(
-            as.raster(img), interpolate = TRUE,
-            width = unit(1, "npc"), height = unit(1, "npc")
-        )
-    )
-}
-
-embed_pdf_page_panel <- function(path, page, target_aspect = NULL, gravity = "center") {
-    #' Same as embed_png_panel(), but rasterizes a single page of a PDF
-    #' first. Uses the `pdftoppm` CLI (poppler-utils) rather than
+    #' of stretch. Uses the `pdftoppm` CLI (poppler-utils) rather than
     #' magick::image_read_pdf(), which additionally requires the R
     #' `pdftools` package.
     if (!file.exists(path)) {
@@ -114,64 +95,66 @@ embed_pdf_page_panel <- function(path, page, target_aspect = NULL, gravity = "ce
 
 # Panel aspect ratios (width / height) are measured from the trimmed images, so
 # re-rendered panels never need hand-updated numbers.
-trimmed_aspect <- function(path, page = NULL) {
-    #' Width / height of a PNG, or of one page of a PDF, after trimming its white border.
-    if (is.null(page)) {
-        img <- magick::image_read(path)
-    } else {
-        png_root <- tempfile()
-        system2("pdftoppm", c("-f", page, "-l", page, "-r", "50", "-png", "-singlefile", path, png_root))
-        on.exit(unlink(paste0(png_root, ".png")), add = TRUE)
-        img <- magick::image_read(paste0(png_root, ".png"))
-    }
-    info <- magick::image_info(magick::image_trim(img))
+trimmed_aspect <- function(path, page) {
+    #' Width / height of one page of a PDF after trimming its white border.
+    png_root <- tempfile()
+    system2("pdftoppm", c("-f", page, "-l", page, "-r", "50", "-png", "-singlefile", path, png_root))
+    on.exit(unlink(paste0(png_root, ".png")), add = TRUE)
+    info <- magick::image_info(magick::image_trim(magick::image_read(paste0(png_root, ".png"))))
     info$width / info$height
 }
 
-pathway_path <- file.path(root_dir, "figures/drugs_figure/figures/drug_targets_on_ras_mapk_pi3k_pathway.png")
 heatmap_path <- file.path(figures_dir, "heatmap_panel.pdf")
-umap_path <- file.path(figures_dir, "umap_image_frame_sc_mip.pdf")
+pca_path <- file.path(figures_dir, "pca_panel.pdf")
+baseline_path <- file.path(figures_dir, "baseline_panel.pdf")
+sc_pca_crops_path <- file.path(figures_dir, "sc_pca_image_frame.pdf")
+sc_pca_path <- file.path(figures_dir, "sc_pca_panel.pdf")
 
-aspect_a <- trimmed_aspect(pathway_path)
-aspect_b <- trimmed_aspect(heatmap_path, page = 1)
-aspect_c <- trimmed_aspect(umap_path, page = 1)
+aspect_a <- trimmed_aspect(heatmap_path, page = 1)
+aspect_b <- trimmed_aspect(pca_path, page = 1)
+aspect_c <- trimmed_aspect(baseline_path, page = 1)
+aspect_d <- trimmed_aspect(sc_pca_crops_path, page = 1)
+aspect_d_lower <- trimmed_aspect(sc_pca_path, page = 1)
 
 # Layout (tags follow position):
-#   A pathway | B heatmap
-#   C UMAP with 3D crops (full width)
-# A sits in a narrow left column and B in the wide right column; C spans both.
-# Column widths and row heights are set so A and B fill the top row and C the full
-# figure width exactly.
+#   A heatmaps (full width)
+#   B PCA | C baseline differences
+#   D single-cell PCA with crops (full width)
+#     its scree, variance share and loading plots (full width, part of D)
+# B and C split their row's width so that both fill their cells at the same height.
 fig_width <- 20
-# A and B share the top row: split its width so both fill their cells at the same
-# height (no letterbox padding around A)
-left_col_width <- fig_width * aspect_a / (aspect_a + aspect_b)
+left_col_width <- fig_width * aspect_b / (aspect_b + aspect_c)
 right_col_width <- fig_width - left_col_width
 
-row_top_height <- right_col_width / aspect_b
-row_bottom_height <- fig_width / aspect_c
-
-panel_a <- embed_png_panel(
-    pathway_path, target_aspect = left_col_width / row_top_height, gravity = "west"
-)
-panel_b <- embed_pdf_page_panel(
-    heatmap_path, page = 1, target_aspect = right_col_width / row_top_height
-)
-panel_c <- embed_pdf_page_panel(
-    umap_path, page = 1, target_aspect = fig_width / row_bottom_height
+# The crops of D fill its corners, so its row is taller by the height of the panel letter.
+tag_space <- 0.4
+row_heights <- c(
+    fig_width / aspect_a,
+    left_col_width / aspect_b,
+    fig_width / aspect_d + tag_space,
+    fig_width / aspect_d_lower
 )
 
-fig_height <- row_top_height + row_bottom_height
+panel_a <- embed_pdf_page_panel(heatmap_path, page = 1, target_aspect = fig_width / row_heights[1])
+panel_b <- embed_pdf_page_panel(pca_path, page = 1, target_aspect = left_col_width / row_heights[2])
+panel_c <- embed_pdf_page_panel(baseline_path, page = 1, target_aspect = right_col_width / row_heights[2])
+panel_d <- embed_pdf_page_panel(
+    sc_pca_crops_path, page = 1, target_aspect = fig_width / row_heights[3], gravity = "south"
+)
+panel_d_lower <- embed_pdf_page_panel(sc_pca_path, page = 1, target_aspect = fig_width / row_heights[4])
+
+row_gap <- 0.4
+fig_height <- sum(row_heights) + 3 * row_gap
 dims <- set_plot_size(fig_width, fig_height)
 
 assembled_figure <- (
     wrap_plots(
-        A = panel_a, B = panel_b, C = panel_c,
-        design = "AB\nCC",
+        A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_d_lower,
+        design = "AA\n##\nBC\n##\nDD\n##\nEE",
         widths = c(left_col_width, right_col_width),
-        heights = c(row_top_height, row_bottom_height)
+        heights = c(row_heights[1], row_gap, row_heights[2], row_gap, row_heights[3], row_gap, row_heights[4])
     )
-    + plot_annotation(tag_levels = "A")
+    + plot_annotation(tag_levels = list(c("A", "B", "C", "D", "")))
     & theme(plot.margin = margin(2, 2, 2, 2), plot.tag = element_text(face = "bold", size = 18))
 )
 

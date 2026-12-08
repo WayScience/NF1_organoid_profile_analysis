@@ -47,6 +47,9 @@ images_base_dir = bandicoot_check(
     root_dir=root_dir,
 )
 RNG_SEED = 0
+SAVE_DPI = (
+    600  # resolution of the crops and of the (rasterized) scatter points in the PDFs
+)
 
 # Output figures and a local, in-repo cache of rendered multi-channel composites.
 # The cache lets small plot tweaks re-run fast: each composite is built from the
@@ -58,11 +61,15 @@ image_cache_dir.mkdir(parents=True, exist_ok=True)
 
 # All image-frame figures are written as pages of this one multi-page PDF.
 umap_image_frame_pdf_path = figures_dir / "umap_image_frame.pdf"
-# The Figure 3 panel (top-down single-cell crops) is written separately, and the same cells
+# The Figure 3 panel (single-z-slice crops) is written separately, and the same cells
 # drawn as 3D isometric volume renders to their own PDF, for comparison only: the z-step
 # (10x the xy pixel size) makes tilted views smeared, so they are not used in the figure.
-umap_image_frame_sc_pdf_path = figures_dir / "umap_image_frame_sc_mip.pdf"
+sc_pca_image_frame_pdf_path = figures_dir / "sc_pca_image_frame.pdf"
 umap_image_frame_3d_pdf_path = figures_dir / "umap_image_frame_3d.pdf"
+# Single-cell PCA scores and variance explained, from calculate_pca_and_baseline
+results_dir = root_dir / "figures" / "assembled_figure_3" / "results"
+sc_pca_scores_path = results_dir / "sc_pca_scores.parquet"
+pca_drivers_path = results_dir / "pca_drivers.parquet"
 
 
 # ## Load data
@@ -74,6 +81,14 @@ umap_data_file_path = pathlib.Path(
     f"{root_dir}/1.EDA/results/umap/3D_scfs_umap.parquet"
 ).resolve(strict=True)
 umap_data = pd.read_parquet(umap_data_file_path)
+# Cells flagged as debris are removed before the profiles are pooled. An embedding without
+# the flag column is from before that filter: 0.generate_umap skips existing files, so the
+# old file must be deleted for the embedding to be recomputed.
+if "Metadata_cqc_debris" not in umap_data.columns:
+    raise ValueError(
+        f"{umap_data_file_path.name} is from before the debris filter. Update data/, delete "
+        "this file and run 1.EDA/scripts/0.generate_umap.py again."
+    )
 
 
 # In[3]:
@@ -618,6 +633,10 @@ def umap_with_image_frame(
     legend_loc="right",  # "right": a column beside the frame; "bottom": rows under it
     legend_ncol=None,  # legend columns (default: 1, or 2 for > 14 labels; 6 at the bottom)
     crop_label_fontsize=15,
+    inset_labels=None,  # {point index: text} written in white inside each crop, top left
+    inset_scale_bar=None,  # (text, length as a fraction of the crop's width), bottom right
+    inset_fontsize=11,
+    axis_titles=None,  # (x, y) titles: draws the axes through the embedding's origin
     min_spacing=1.08,  # slot spacing / crop size: lower packs the crops closer together
 ):
     loader = _load_image if loader is None else loader
@@ -658,16 +677,52 @@ def umap_with_image_frame(
     else:
         fig = ax.figure
 
-    # background scatter
+    # background scatter, in random order so that no label covers the others
+    order = np.random.default_rng(RNG_SEED).permutation(len(E))
     ax.scatter(
-        E[:, 0],
-        E[:, 1],
+        E[order, 0],
+        E[order, 1],
         s=point_size,
         linewidths=0,
-        c=colors if colors is not None else "0.6",
+        c=[colors[i] for i in order] if colors is not None else "0.6",
+        rasterized=True,  # text and lines stay vector
         alpha=0.6,
         zorder=1,
     )
+    if axis_titles:
+        # E is the embedding rescaled per axis, so the origin is found by interpolation
+        origin = [
+            np.interp(
+                0,
+                [embedding[:, k].min(), embedding[:, k].max()],
+                [E[:, k].min(), E[:, k].max()],
+            )
+            for k in range(2)
+        ]
+        (x_lo, y_lo), (x_hi, y_hi) = E.min(0), E.max(0)
+        ax.plot([x_lo, x_hi], [origin[1]] * 2, color="0.6", lw=1, zorder=0)
+        ax.plot([origin[0]] * 2, [y_lo, y_hi], color="0.6", lw=1, zorder=0)
+        halo = dict(boxstyle="square,pad=0.15", fc="white", ec="none", alpha=0.85)
+        ax.text(
+            x_hi,
+            origin[1],
+            axis_titles[0],
+            ha="right",
+            va="bottom",
+            fontsize=legend_fontsize,
+            bbox=halo,
+            zorder=4.2,
+        )
+        ax.text(
+            origin[0],
+            y_hi,
+            axis_titles[1],
+            ha="center",
+            va="top",
+            fontsize=legend_fontsize,
+            bbox=halo,
+            zorder=4.2,
+        )
     # highlighted points
     ax.scatter(
         pts[:, 0],
@@ -758,6 +813,35 @@ def umap_with_image_frame(
                 linespacing=1.15,
                 zorder=6,
             )
+        if inset_labels and int(i) in inset_labels:
+            ax.text(
+                sx - dw * 0.95,
+                sy + dh * 0.95,
+                inset_labels[int(i)],
+                ha="left",
+                va="top",
+                color="white",
+                fontsize=inset_fontsize,
+                linespacing=1.1,
+                zorder=6,
+            )
+        if inset_scale_bar:
+            bar_text, bar_frac = inset_scale_bar
+            bar_w, bar_h = 2 * dw * bar_frac, 2 * dh * 0.025
+            bar_x, bar_y = sx + dw * 0.94 - bar_w, sy - dh * 0.94
+            ax.add_patch(
+                Rectangle((bar_x, bar_y), bar_w, bar_h, fc="white", ec="none", zorder=6)
+            )
+            ax.text(
+                bar_x + bar_w / 2,
+                bar_y + bar_h * 1.6,
+                bar_text,
+                ha="center",
+                va="bottom",
+                color="white",
+                fontsize=inset_fontsize,
+                zorder=6,
+            )
         if show_index:
             ax.text(
                 sx - dw,
@@ -814,7 +898,9 @@ def umap_with_image_frame(
     ax.set_aspect("equal")
     ax.axis("off")
     if title:
-        ax.set_title(title, fontsize=title_fontsize)
+        label_lines = [str(t).count("\n") + 1 for t in (crop_labels or {}).values()]
+        above = max(label_lines, default=0) * 1.15 * crop_label_fontsize + 12
+        ax.set_title(title, fontsize=title_fontsize, pad=above)
     return fig, ax
 
 
@@ -852,7 +938,7 @@ SELECTIONS = {"closest": idx_closest, "farthest": idx_farthest}
 
 
 # Single multi-page PDF: every figure below is appended as one page.
-# Opened here and closed in the final cell.
+# Opened here and closed after the last of them; an unclosed PDF cannot be read.
 pdf = PdfPages(umap_image_frame_pdf_path)
 
 
@@ -869,7 +955,7 @@ def frame_and_save(labels_arr, palette, legend_title, scheme):
             legend_title=legend_title,
             title=f"UMAP — {legend_title} ({sel_name} points)",
         )
-        pdf.savefig(fig, dpi=600, bbox_inches="tight")
+        pdf.savefig(fig, dpi=SAVE_DPI, bbox_inches="tight")
         plt.show()
 
 
@@ -892,6 +978,7 @@ frame_and_save(labels_tumor, tumor_type_palette, "Tumor type", "tumor_type")
 frame_and_save(
     labels_treatment, treatment_palette, "Treatment (drug + dose)", "treatment"
 )
+pdf.close()
 
 
 # ### All three together
@@ -902,13 +989,15 @@ frame_and_save(
 
 # ## Figure 3 panel: single-cell crops beside their cells
 #
-# The figure panel shows 22 crops: 5 along the top and bottom rows and 4 down each side, plus one at each corner (`PER_SIDE`), so the ring is filled in, with points coloured by patient and each crop labelled with its patient and treatment.
+# The figure panel shows 22 crops: 5 along the top and bottom rows and 4 down each side, plus one at each corner (`PER_SIDE`), so the ring is filled in, with points coloured by patient and each crop labelled with its treatment and patient.
 #
-# **Which cells.** A small integer program (`select_constrained`) picks cells that are typical of their area of the embedding. The embedding is split into islands (`crop_areas`): the large left cluster gives exactly `LEFT_CLUSTER_PICKS` crops, all from `LEFT_CLUSTER_PATIENT` (SARCO219_T2); every other island of at least `MIN_ISLAND_SIZE` cells gives at least one; the rest spread over `MAIN_SUBREGIONS` sub-regions of the main island, its middle included, at most one each. Every patient appears, and at least `MIN_PER_GROUP` MEK-inhibitor and cytotoxic crops come from at least `MIN_GROUP_AREAS` different areas. Only QC-passing, non-isolated cells of typical size and depth that touch at most `MAX_TOUCHING_NEIGHBORS` other cells (where cells touch, the segmentation splits them along straight lines that slice through a crop) are eligible, no two crops share a well-FOV, and crops too dim to show their cell (`MIN_CROP_SIGNAL`) are dropped and the selection solved again. `MANUAL_PICKS` adds hand-picked cells. Crops are then matched to frame slots so leader lines are short and never cross.
+# **Scatter.** The first two components of the single-cell PCA (`calculate_pca_and_baseline`), all treatments.
 #
-# **Each crop.** The cell seen top-down at full xy resolution: each channel's maximum-intensity projection over the cell's own z-range (`load_cell_mip`), in a square window around its xy bounding box plus `CROP_PAD`. Hot pixels are removed and the field-of-view background subtracted. Channels are pseudocoloured DNA cyan, ER green, AGP magenta and Mito red, each stretched over the cell's own signal (`BLACK_PCT` to `WHITE_PCT` percentile inside the cell's footprint, but never over less than `MIN_RANGE_FRAC` of the field of view's signal range, so a channel the cell lacks is not stretched into noise), with a soft shoulder above `TONE_KNEE` so the brightest pixels roll off instead of saturating. Neighbouring cells are dimmed to `NEIGHBOR_DIM` rather than cut away, the footprint of the cell's segmentation mask is outlined, and a `SCALE_BAR_UM` scale bar added. Each render is zoomed onto the footprint (`CROP_MARGIN` around it), so the cell fills a fixed-size square black tile and all crops are the same size. Renders are cached like the 2D composites.
+# **Which cells.** The crops show what changes along PC1 and PC2, so they are spread evenly over that plane, not over the cells, most of which lie near its origin. The plane is split into `PC_REGIONS` regions of similar size (`crop_areas`), and a small integer program (`select_constrained`) picks cells close to the centre of their region, at most one per region. Every patient appears, with at most `MAX_PER_PATIENT` crops, and there are at least `MIN_PER_GROUP` MEK-inhibitor and cytotoxic crops. Eligible cells are not isolated in the plane, are not among the smallest or largest (`SIZE_QUANTILES`) and touch at most `MAX_TOUCHING_NEIGHBORS` other cells (where cells touch, the segmentation splits them along straight lines that slice through a crop). No two crops share a well-FOV, and crops too dim to show their cell (`MIN_CROP_SIGNAL`) are dropped and the selection solved again. `MANUAL_PICKS` adds hand-picked cells. Crops are then matched to frame slots so leader lines are short and never cross.
 #
-# **3D comparison.** The same cells are also drawn as 3D isometric volume renders (`render_volume`) to `umap_image_frame_3d.pdf`, to show why the figure uses top-down views: the z-step is 10x the xy pixel size, so any tilted view mostly shows interpolated, axially blurred signal and the cells look smeared.
+# **Each crop.** The single-cell crop style of Figure 4: one z-slice through the centre of the cell's nucleus (`load_cell_slice`), in a `SLICE_PX` square centred on the cell's bounding box in that slice, at the images' own pixel size, so all crops share one scale (zero-padded outside the image). The deconvolved images are used; patients without them (`SLICE_STAGES`) fall back to the raw z-stacks. Contrast is set per crop and channel (`BLACK_PCT` percentile of the crop's non-zero pixels to the `WHITE_PCT` percentile inside the cell), so brightness cannot be compared between crops. The four stains are blended additively (`SLICE_RGB`), pixels outside the cell are dimmed to `OUTSIDE_DIM`, and the cell is outlined in white, 1 px, on the inner mask boundary. Treatment, dose and patient are written top left and a `SLICE_BAR_UM` scale bar bottom right. Figure 4's cell quality filters are not applied: the cells are picked by the rule above. Crops are cached like the 2D composites.
+#
+# **3D comparison.** The same cells are also drawn as 3D isometric volume renders (`render_volume`) to `umap_image_frame_3d.pdf` (page 1: around the UMAP, page 2: around the PCA), to show why the figure does not use tilted views: the z-step is 10x the xy pixel size, so any tilted view mostly shows interpolated, axially blurred signal and the cells look smeared.
 #
 
 # In[11]:
@@ -945,11 +1034,17 @@ MASK_SMOOTH_UM = 0.5
 # A crop is too dim to show when even its brightest channel's 99.9th percentile reaches
 # less than this fraction of that channel's field-of-view signal range.
 MIN_CROP_SIGNAL = 0.5
-SCALE_BAR_UM = 5  # one scale-bar length on every crop, so the crops compare directly
+SCALE_BAR_UM = 5  # scale bar of the 3D renders
 RENDER_VERSION = 20  # bump to re-render cached 3D crops after changing render_volume
-MIP_VERSION = 1  # bump to re-render cached top-down crops after changing render_mip
-NEIGHBOR_DIM = (
-    0.15  # top-down crops: brightness kept outside the cell (neighbours dimmed)
+SLICE_VERSION = 1  # bump to re-render cached slice crops after changing render_slice
+# Slice crops (the crops of the figure panel), in the single-cell crop style of Figure 4
+SLICE_STAGES = ["deconvolved_images", "zstack_images"]  # first one with the images
+SLICE_PX = 320  # side of every crop in image pixels, so all crops share one scale
+SLICE_BAR_UM = 10
+OUTSIDE_DIM = 0.4  # brightness of the pixels outside the cell, relative to inside
+STAINS = ["DNA", "ER", "AGP", "Mito"]  # in CHANNEL_ORDER
+SLICE_RGB = np.array(
+    [[0.0, 0.65, 0.84], [0.0, 0.65, 0.32], [0.8, 0.0, 0.8], [0.84, 0.1, 0.11]]
 )
 # Crops show cells touching at most this many others: where cells touch, the segmentation
 # splits them along straight lines, which slice through the crop
@@ -978,23 +1073,19 @@ BOX_RGB = (110, 110, 110)
 MASK_OUTLINE_RGB = (225, 225, 225)
 MASK_OUTLINE_ALPHA = 0.7  # outline blended over the cell, so it does not hide its edge
 
-# Where the crops come from. The embedding splits into islands (DBSCAN, ISLAND_EPS): the
-# large left cluster (almost all SARCO219_T2) gives exactly LEFT_CLUSTER_PICKS crops, all
-# from LEFT_CLUSTER_PATIENT; every other island of at least MIN_ISLAND_SIZE cells gives at
-# least one; the remaining crops spread over MAIN_SUBREGIONS k-means sub-regions of the
-# main island (its middle included), at most one per sub-region.
-ISLAND_EPS = 0.5
-MIN_ISLAND_SIZE = 100
-LEFT_CLUSTER_PATIENT = "SARCO219_T2"
-LEFT_CLUSTER_PICKS = 2
-MAIN_SUBREGIONS = 12
-# Treatment groups the panel must sample, each from several areas
+# Where the crops come from: the PC1 / PC2 plane is split into PC_REGIONS k-means regions,
+# with every cell weighted by 1 / the number of cells in its bin of a PC_BINS x PC_BINS
+# grid, so the regions cover the plane evenly. A few more regions than crops leave room
+# for the other rules.
+PC_REGIONS = 26
+PC_BINS = 25
+MAX_PER_PATIENT = 3
+SIZE_QUANTILES = (0.05, 0.95)  # eligible cells, by width and by depth
+MIN_DEPTH = 3  # z-slices
+# Treatment groups the panel must sample
 MEK_INHIBITORS = {"Binimetinib", "Mirdametinib", "Selumetinib", "Trametinib"}
 CYTOTOXIC = {"Staurosporine", "Digoxin", "Trabectedin"}
-MIN_PER_GROUP = 3  # at least this many crops per group ...
-MIN_GROUP_AREAS = (
-    3  # ... from at least this many different areas (islands / sub-regions)
-)
+MIN_PER_GROUP = 3  # at least this many crops per group
 # Cherry-picking: {slot index: umap_data row index} pins a cell to a slot (slots run
 # along the top row left to right, then the bottom row, then the left and right columns).
 MANUAL_PICKS = {}
@@ -1009,9 +1100,9 @@ def _channel_paths(img_dir):
     return [found[ch] for ch in CHANNEL_ORDER]
 
 
-def _mask_path(row):
+def _mask_path(row, name="cell"):
     p = pathlib.Path(row["Metadata_raw_image_filepath"])
-    return p.parent.parent / "segmentation_masks" / p.name / "cell_mask.tiff"
+    return p.parent.parent / "segmentation_masks" / p.name / f"{name}_mask.tiff"
 
 
 def load_cell_crop(row):
@@ -1303,151 +1394,103 @@ def render_volume(
 crop_signal_path = image_cache_dir / "cell_crop_signal.parquet"
 
 
-def _crop_key(i, kind="mip"):
-    """Cache key of the `kind` ("mip": top-down, "volume": 3D isometric) render of row i."""
+def _crop_key(i, kind="slice"):
+    """Cache key of the `kind` ("slice": one z-slice, "volume": 3D isometric) render of row i."""
     row = umap_data.iloc[int(i)]
     p = pathlib.Path(row["Metadata_raw_image_filepath"])
     tag = (
-        f"cellmip__v{MIP_VERSION}"
-        if kind == "mip"
+        f"cellslice__v{SLICE_VERSION}"
+        if kind == "slice"
         else f"cellvolume__v{RENDER_VERSION}"
     )
     return f"{p.parent.parent.name}__{p.name}__obj{int(row['Metadata_Object_ObjectID'])}__{tag}"
 
 
-def load_cell_mip(row):
-    """One cell seen top-down at full xy resolution (no binning): each channel's
-    maximum-intensity projection over the cell's own z-range, in a square window around
-    its xy bounding box (plus CROP_PAD on each side), zero-padded where it leaves the
-    image. Hot pixels are removed and the field-of-view background subtracted. Returns the
-    projection (channels, y, x), each channel's field-of-view signal range (99.95th
-    percentile above background) and the cell's footprint (its mask projected over z)."""
-    from scipy.ndimage import median_filter
-
-    x0b, x1b = (
-        int(row["Metadata_Location_Cell_MinX"]),
-        int(row["Metadata_Location_Cell_MaxX"]),
-    )
-    y0b, y1b = (
-        int(row["Metadata_Location_Cell_MinY"]),
-        int(row["Metadata_Location_Cell_MaxY"]),
-    )
-    z0b, z1b = (
-        int(row["Metadata_Location_Cell_MinZ"]),
-        int(row["Metadata_Location_Cell_MaxZ"]),
-    )
-    half = int(np.ceil(max(x1b - x0b, y1b - y0b) * (1 + 2 * CROP_PAD) / 2))
-    cx, cy = (x0b + x1b) // 2, (y0b + y1b) // 2
-
-    def read_window(path, reduce):
-        """The cell's z-range of a (z, y, x) tiff reduced over z by `reduce`, in the
-        square window (zero-padded outside the image), plus the pages it was read from."""
-        with tifffile.TiffFile(path) as tif:
-            n_z = len(tif.pages)
-            pages = tif.asarray(key=range(max(0, z0b), min(n_z, z1b + 1)))
-        if pages.ndim == 2:
-            pages = pages[None]
-        ny, nx = pages.shape[1:]
-        y0, y1 = max(0, cy - half), min(ny, cy + half + 1)
-        x0, x1 = max(0, cx - half), min(nx, cx + half + 1)
-        out = np.zeros((2 * half + 1, 2 * half + 1), dtype=np.float32)
-        out[
-            y0 - (cy - half) : y1 - (cy - half), x0 - (cx - half) : x1 - (cx - half)
-        ] = reduce(pages[:, y0:y1, x0:x1])
-        return out, pages
-
-    footprint, _ = read_window(
-        _mask_path(row), lambda a: (a == row["Metadata_Object_ObjectID"]).any(0)
-    )
-    chans, fov_range = [], []
-    for p in _channel_paths(row["Metadata_raw_image_filepath"]):
-        mip, pages = read_window(p, lambda a: a.max(0))
-        sample = pages[:, ::4, ::4].astype(np.float32)  # every 16th pixel is plenty
-        bg = np.percentile(sample, 50)  # field-of-view background
-        fov_range.append(np.percentile(sample, 99.95) - bg)
-        chans.append(np.clip(median_filter(mip, size=3) - bg, 0, None))  # hot pixels
-    return np.stack(chans), np.array(fov_range), footprint > 0
+def _read_slices(path, z0, z1):
+    """z-slices z0..z1-1 of a (z, y, x) tiff (one page per slice)."""
+    with tifffile.TiffFile(path) as tif:
+        pages = tif.asarray(key=range(z0, z1))
+    return pages.reshape(-1, *pages.shape[-2:])
 
 
-def render_mip(
-    mip, fov_range, footprint, label=None, out=RENDER_PX, gamma=SIGNAL_GAMMA
-):
-    """Top-down render of a cell's maximum-intensity projection: channels pseudocoloured
-    by tone_map (contrast set inside the cell's footprint), pixels outside the cell dimmed
-    to NEIGHBOR_DIM (not cut away, so the cell's edge is not sliced), the footprint's
-    outline, and a strip underneath holding any `label` lines (centred) and a µm scale bar
-    (right). The view is zoomed onto the footprint (CROP_MARGIN around it), so the cell
-    fills a fixed `out` x `out` tile. Returns RGBA uint8."""
-    from scipy.ndimage import binary_erosion, gaussian_filter
+def _n_slices(path):
+    with tifffile.TiffFile(path) as tif:
+        return len(tif.pages)
 
-    H_, W_ = footprint.shape
-    rgb = tone_map(mip, fov_range, footprint, gamma)
-    weight = NEIGHBOR_DIM + (1 - NEIGHBOR_DIM) * gaussian_filter(
-        footprint.astype(np.float32), 2
+
+def slice_channel_paths(row):
+    """The stain tiffs of the cell's well-FOV from the first of SLICE_STAGES that has all
+    of them, each with as many z-slices as the cell mask, and the name of that stage."""
+    raw_dir = pathlib.Path(row["Metadata_raw_image_filepath"])
+    n_z = _n_slices(_mask_path(row))
+    for stage in SLICE_STAGES:
+        try:
+            paths = _channel_paths(raw_dir.parent.parent / stage / raw_dir.name)
+        except FileNotFoundError:
+            continue
+        if all(_n_slices(p) == n_z for p in paths):
+            return paths, stage
+    raise FileNotFoundError(f"No complete image stack for well-FOV {raw_dir.name}")
+
+
+def crop_window(image, center_y, center_x):
+    """SLICE_PX square around the centre, zero-padded where it leaves the image."""
+    window = np.zeros((SLICE_PX, SLICE_PX), dtype=image.dtype)
+    y0, x0 = center_y - SLICE_PX // 2, center_x - SLICE_PX // 2
+    top, left = max(y0, 0), max(x0, 0)
+    bottom = min(y0 + SLICE_PX, image.shape[0])
+    right = min(x0 + SLICE_PX, image.shape[1])
+    window[top - y0 : bottom - y0, left - x0 : right - x0] = image[
+        top:bottom, left:right
+    ]
+    return window
+
+
+def load_cell_slice(row):
+    """The z-slice through the centre of the cell's nucleus (the nucleus label with the
+    most voxels inside the cell), in a SLICE_PX window centred on the cell's bounding box
+    in that slice. Returns the channels (channels, y, x), each channel's field-of-view
+    signal range in the slice (99.95th percentile above the median), its median, and the
+    cell's mask in the window; None if the cell has no nucleus in the masks."""
+    z0 = max(int(row["Metadata_Location_Cell_MinZ"]), 0)
+    z1 = min(
+        int(np.ceil(row["Metadata_Location_Cell_MaxZ"])) + 1, _n_slices(_mask_path(row))
     )
-    rgb = Image.fromarray((rgb * weight[..., None] * 255).astype(np.uint8))
-    labels = list(label or [])
-    line = int(out * 0.13)
-    strip = (len(labels) + 1) * line
-    view_w, view_h = out, out - strip
-    ys, xs = (
-        np.nonzero(footprint)
-        if footprint.any()
-        else np.mgrid[0:H_, 0:W_].reshape(2, -1)
-    )
-    span_x, span_y = xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
-    sc_out = min(view_w / span_x, view_h / span_y) / (
-        1 + 2 * CROP_MARGIN
-    )  # px per pixel
-    ox = (xs.min() + xs.max() + 1) / 2 - view_w / sc_out / 2
-    oy = (ys.min() + ys.max() + 1) / 2 - view_h / sc_out / 2
-    full = (int(round(W_ * sc_out)), int(round(H_ * sc_out)))
-    at = (int(round(-ox * sc_out)), int(round(-oy * sc_out)))
-    view = Image.new("RGB", (view_w, view_h), (0, 0, 0))
-    view.paste(rgb.resize(full, Image.LANCZOS), at)
-    sil_img = Image.new("L", (view_w, view_h), 0)
-    sil_img.paste(
-        Image.fromarray((footprint * 255).astype(np.uint8)).resize(
-            full, Image.BILINEAR
-        ),
-        at,
-    )
-    sil = np.asarray(sil_img) > 127
-    px = np.asarray(view).copy()
-    edge = sil & ~binary_erosion(sil, iterations=max(1, out // 360))
-    px[edge] = (
-        MASK_OUTLINE_ALPHA * np.array(MASK_OUTLINE_RGB)
-        + (1 - MASK_OUTLINE_ALPHA) * px[edge]
-    ).astype(np.uint8)
-    tile = Image.new("RGB", (out, out), (0, 0, 0))
-    tile.paste(Image.fromarray(px), (0, 0))
-    font = ImageFont.truetype(
-        str(
-            pathlib.Path(mpl.get_data_path()) / "fonts" / "ttf" / "DejaVuSans-Bold.ttf"
-        ),
-        int(line * 0.62),
-    )
-    draw = ImageDraw.Draw(tile)
-    for k, text_ in enumerate(labels):
-        draw.text(
-            (out // 2, view_h + line * k + line // 2),
-            text_,
-            fill=(255, 255, 255),
-            font=font,
-            anchor="mm",
-        )
-    bar_px = SCALE_BAR_UM / XY_UM * sc_out
-    x1, yb = out - int(out * 0.05), out - line // 2
-    bar_h = max(2, out // 120)
-    draw.rectangle([x1 - bar_px, yb - bar_h, x1, yb + bar_h], fill=(255, 255, 255))
-    draw.text(
-        (x1 - bar_px - out // 45, yb),
-        f"{SCALE_BAR_UM:g} µm",
-        fill=(255, 255, 255),
-        font=font,
-        anchor="rm",
-    )
-    return np.asarray(tile.convert("RGBA"))
+    cell = _read_slices(_mask_path(row), z0, z1) == row["Metadata_Object_ObjectID"]
+    nuclei = _read_slices(_mask_path(row, "nuclei"), z0, z1)
+    ids, counts = np.unique(nuclei[cell & (nuclei != 0)], return_counts=True)
+    if ids.size == 0:
+        return None
+    nucleus = cell & (nuclei == ids[counts.argmax()])
+    z = int(round(np.nonzero(nucleus)[0].mean()))
+    if not cell[z].any():
+        return None
+    ys, xs = np.nonzero(cell[z])
+    center = (ys.min() + ys.max() + 1) // 2, (xs.min() + xs.max() + 1) // 2
+    paths, _ = slice_channel_paths(row)
+    planes = [_read_slices(p, z0 + z, z0 + z + 1)[0].astype(np.float32) for p in paths]
+    background = np.array([np.median(plane) for plane in planes])
+    fov_range = np.array([np.percentile(plane, 99.95) for plane in planes]) - background
+    channels = np.stack([crop_window(plane, *center) for plane in planes])
+    return channels, fov_range, background, crop_window(cell[z], *center)
+
+
+def render_slice(channels, cell_mask):
+    """Composite of a slice crop: stretch each channel for this crop, blend the stain
+    colours additively, dim the pixels outside the cell, then draw the cell's outline.
+    Returns RGB uint8, one output pixel per image pixel."""
+    from skimage.segmentation import find_boundaries
+
+    rgb = np.zeros((*cell_mask.shape, 3))
+    for channel, colour in zip(channels, SLICE_RGB):
+        nonzero = channel[channel != 0]
+        low = np.percentile(nonzero, BLACK_PCT) if nonzero.size else 0.0
+        high = max(np.percentile(channel[cell_mask], WHITE_PCT), low + 1e-6)
+        rgb += np.clip((channel - low) / (high - low), 0, 1)[..., None] * colour
+    rgb = np.clip(rgb, 0, 1)
+    rgb[~cell_mask] *= OUTSIDE_DIM
+    rgb[find_boundaries(cell_mask, mode="inner")] = 1.0
+    return (rgb * 255).round().astype(np.uint8)
 
 
 def _crop_signals():
@@ -1457,24 +1500,25 @@ def _crop_signals():
     return {}
 
 
-def render_cell(i, kind="mip"):
-    """Render (and cache) the cell in umap_data row i, top-down ("mip") or as a 3D
+def render_cell(i, kind="slice"):
+    """Render (and cache) the cell in umap_data row i, as one z-slice ("slice") or a 3D
     isometric volume ("volume"); returns its signal: the largest, over channels, of the
     crop's 99.9th percentile as a fraction of that channel's field-of-view signal range.
-    Signals are kept in cell_crop_signal.parquet."""
+    A cell without a nucleus in the masks has no slice crop and signal 0. Signals are kept
+    in cell_crop_signal.parquet."""
     key = _crop_key(i, kind)
     signals = _crop_signals()
     cache_fp = image_cache_dir / f"{key}.png"
     if key in signals and cache_fp.exists():
         return signals[key]
     row = umap_data.iloc[int(i)]
-    if kind == "mip":
-        img, fov_range, footprint = load_cell_mip(row)
-        vals = [
-            img[k][footprint] if footprint.any() else img[k].ravel()
-            for k in range(len(img))
-        ]
-        Image.fromarray(render_mip(img, fov_range, footprint)).save(cache_fp)
+    if kind == "slice":
+        loaded = load_cell_slice(row)
+        if loaded is None:
+            return 0.0
+        img, fov_range, background, cell_mask = loaded
+        vals = [channel[cell_mask] - bg for channel, bg in zip(img, background)]
+        Image.fromarray(render_slice(img, cell_mask)).save(cache_fp)
     else:
         img, fov_range, mask = load_cell_crop(row)
         vals = list(img)
@@ -1489,12 +1533,12 @@ def render_cell(i, kind="mip"):
     return signal
 
 
-def cell_mip_loader(i):
+def cell_slice_loader(i):
     """Image loader for umap_with_image_frame (images = row indices): the cached
-    top-down render of the cell in umap_data row i."""
-    render_cell(i, "mip")
+    slice crop of the cell in umap_data row i."""
+    render_cell(i, "slice")
     return np.asarray(
-        Image.open(image_cache_dir / f"{_crop_key(i, 'mip')}.png").convert("RGBA")
+        Image.open(image_cache_dir / f"{_crop_key(i, 'slice')}.png").convert("RGBA")
     )
 
 
@@ -1507,48 +1551,33 @@ def cell_volume_loader(i):
     )
 
 
-def crop_areas(embedding):
-    """Area of every cell: its island (DBSCAN on the embedding), with the main island
-    split into MAIN_SUBREGIONS k-means sub-regions. Returns (area, left_area, islands):
-    area ids per cell (-1 = noise / islands under MIN_ISLAND_SIZE), the left cluster's
-    area id, and the area ids of the other islands that must each give a crop."""
-    from sklearn.cluster import DBSCAN
-
-    island = DBSCAN(eps=ISLAND_EPS, min_samples=15).fit_predict(embedding)
-    ids, sizes = np.unique(island[island >= 0], return_counts=True)
-    big = ids[sizes >= MIN_ISLAND_SIZE]
-    main = ids[np.argmax(sizes)]
-    patient = umap_data["Metadata_Biology_PatientTumor"].to_numpy()
-    left = max(
-        (i for i in big if i != main),
-        key=lambda i: np.sum((island == i) & (patient == LEFT_CLUSTER_PATIENT)),
-    )
-    area = np.where(np.isin(island, big), island, -1)
-    in_main = island == main
-    sub = KMeans(
-        n_clusters=MAIN_SUBREGIONS, n_init=10, random_state=RNG_SEED
-    ).fit_predict(embedding[in_main])
-    area[in_main] = island.max() + 1 + sub
-    return area, left, [i for i in big if i not in (main, left)]
+def crop_areas(embedding, isolated):
+    """Region of the plane of every cell (see PC_REGIONS), -1 for isolated cells."""
+    bins = [
+        np.digitize(x, np.linspace(x.min(), x.max(), PC_BINS + 1)[1:-1])
+        for x in embedding.T
+    ]
+    in_bin = pd.Series(1, index=range(len(embedding))).groupby(bins).transform("sum")
+    area = np.full(len(embedding), -1)
+    area[~isolated] = KMeans(
+        n_clusters=PC_REGIONS, n_init=10, random_state=RNG_SEED
+    ).fit_predict(embedding[~isolated], sample_weight=1 / in_bin[~isolated])
+    return area
 
 
-def select_constrained(embedding, per_side, k=20, density_quantile=0.75, per_area=60):
-    """One cell per frame slot, chosen jointly (integer program): each pick is a typical
-    cell of its area (close to the area's centre), subject to: exactly
-    LEFT_CLUSTER_PICKS from the left cluster, all from LEFT_CLUSTER_PATIENT; at least
-    one from every other island; at most one per main-island sub-region; every patient
-    at least once; at least MIN_PER_GROUP MEK-inhibitor and cytotoxic picks, each group
-    from at least MIN_GROUP_AREAS areas; one cell per well-FOV; MANUAL_PICKS included.
-    Eligible cells pass QC (have a parent organoid), are not isolated in the embedding,
-    have a typical size and depth, touch at most MAX_TOUCHING_NEIGHBORS other cells, and
-    have an image directory and cell mask. Slots are
-    assigned afterwards by umap_with_image_frame (shortest, non-crossing leader lines)."""
+def select_constrained(embedding, per_side, k=20, density_quantile=0.98, per_area=60):
+    """One cell per frame slot, chosen jointly (integer program): each pick is close to the
+    centre of its region of the plane, subject to: at most one per region; every patient
+    at least once and at most MAX_PER_PATIENT times; at least MIN_PER_GROUP MEK-inhibitor
+    and cytotoxic picks; one cell per well-FOV; MANUAL_PICKS included. All cells passed QC.
+    Eligible cells are not isolated in the plane, are within SIZE_QUANTILES, touch at most
+    MAX_TOUCHING_NEIGHBORS other cells, and have an image directory and cell mask. Slots
+    are assigned afterwards by umap_with_image_frame (shortest, non-crossing lines)."""
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import lil_matrix
 
     n = _n_corner_slots(per_side)
     df = umap_data
-    area, left, islands = crop_areas(embedding)
     patient = df["Metadata_Biology_PatientTumor"].to_numpy()
     treatment = df["Metadata_Experiment_Treatment"].to_numpy()
     kth = (
@@ -1556,104 +1585,71 @@ def select_constrained(embedding, per_side, k=20, density_quantile=0.75, per_are
         .fit(embedding)
         .kneighbors(embedding)[0][:, -1]
     )
+    isolated = kth > np.quantile(kth, density_quantile)
+    area = crop_areas(embedding, isolated)
     size = df["Metadata_Location_Cell_MaxX"] - df["Metadata_Location_Cell_MinX"]
     depth = df["Metadata_Location_Cell_MaxZ"] - df["Metadata_Location_Cell_MinZ"]
     touching = df[
         "Metadata_Neighbors_CellNoChannelNeighborsNeighborsCountAdjacent"
     ].to_numpy(float)
-    has_files = {
-        p: os.path.isdir(p) and _mask_path({"Metadata_raw_image_filepath": p}).exists()
-        for p in pd.unique(images)
-    }
     eligible = (
         (area >= 0)
-        & (kth <= np.quantile(kth, density_quantile))
-        & ~df["Metadata_cqc_missing_parent_organoid"].to_numpy(bool)
-        & size.between(*size.quantile([0.2, 0.9])).to_numpy()
-        & depth.between(8, depth.quantile(0.9)).to_numpy()
+        & size.between(*size.quantile(SIZE_QUANTILES)).to_numpy()
+        & depth.between(*depth.quantile(SIZE_QUANTILES)).to_numpy()
+        & (depth >= MIN_DEPTH).to_numpy()
         & (touching <= MAX_TOUCHING_NEIGHBORS)
-        & np.array([has_files[p] for p in images])
-        & ((area != left) | (patient == LEFT_CLUSTER_PATIENT))
+        & np.array([HAS_FILES[p] for p in images])
     )
     eligible[list(EXCLUDE)] = False
-    # typicality: distance to the area's centre, relative to the area's spread
-    cost_all = np.full(len(df), np.inf)
+    groups = [
+        np.isin(treatment, list(MEK_INHIBITORS)),
+        np.isin(treatment, list(CYTOTOXIC)),
+    ]
+    # cost: distance to the region's centre, relative to the region's spread; candidates:
+    # the cells nearest to each centre, overall, per patient and per treatment group
+    cost = np.full(len(df), np.inf)
     cand = set(MANUAL_PICKS.values())
     for a in np.unique(area[area >= 0]):
         m = area == a
-        centre = embedding[m].mean(0)
-        d = np.linalg.norm(embedding - centre, axis=1)
+        d = np.linalg.norm(embedding - embedding[m].mean(0), axis=1)
         d /= np.median(d[m]) + 1e-9
-        cost_all[m & eligible] = d[m & eligible]
-        idx = np.flatnonzero(m & eligible)
-        cand.update(idx[np.argsort(d[idx])][:per_area])
-        for mask_ in (
-            np.isin(treatment, list(MEK_INHIBITORS)),
-            np.isin(treatment, list(CYTOTOXIC)),
-        ):
-            g = idx[mask_[idx]]
-            cand.update(g[np.argsort(d[g])][:10])
-    for p_ in np.unique(patient):  # every patient needs a few candidates
-        idx = np.flatnonzero((patient == p_) & eligible)
-        cand.update(idx[np.argsort(cost_all[idx])][:20])
+        cost[m] = d[m]
+        for subset in [
+            m,
+            *(m & g for g in groups),
+            *(m & (patient == p) for p in np.unique(patient)),
+        ]:
+            idx = np.flatnonzero(subset & eligible)
+            cand.update(idx[np.argsort(cost[idx])][: per_area if subset is m else 5])
     cand = np.array(sorted(cand))
-    cost_all[list(MANUAL_PICKS.values())] = 0.0
+    cost[list(MANUAL_PICKS.values())] = 0.0
 
-    nv = len(cand)
-    groups = {
-        "MEKi": np.isin(treatment, list(MEK_INHIBITORS)),
-        "cytotoxic": np.isin(treatment, list(CYTOTOXIC)),
-    }
-    areas_ = np.unique(area[cand])
-    n_y = len(groups) * len(areas_)
     rows, lb, ub = [], [], []
 
-    def add(coeffs, lo_, hi_):
-        rows.append(coeffs)
-        lb.append(lo_)
-        ub.append(hi_)
+    def add(members, low, high):
+        rows.append(np.asarray(members, dtype=float))
+        lb.append(low)
+        ub.append(high)
 
-    add({v: 1 for v in range(nv)}, n, n)  # n picks in all
-    for v, c in enumerate(cand):
-        if c in MANUAL_PICKS.values():
-            add({v: 1}, 1, 1)
-    by = lambda key: pd.Series(range(nv)).groupby(key).apply(list).to_dict()
-    for vs in by(images[cand]).values():  # one cell per well-FOV
-        add({v: 1 for v in vs}, 0, 1)
-    for vs in by(patient[cand]).values():  # every patient
-        add({v: 1 for v in vs}, 1, np.inf)
-    for a, vs in by(area[cand]).items():
-        if a == left:
-            add({v: 1 for v in vs}, LEFT_CLUSTER_PICKS, LEFT_CLUSTER_PICKS)
-        elif a in islands:
-            add({v: 1 for v in vs}, 1, 2)
-        else:  # main-island sub-region
-            add({v: 1 for v in vs}, 0, 1)
-    for g, mask_ in enumerate(groups.values()):
-        add({v: 1 for v in range(nv) if mask_[cand[v]]}, MIN_PER_GROUP, np.inf)
-        for r, a in enumerate(areas_):
-            y = nv + g * len(areas_) + r
-            coeffs = {v: -1 for v in range(nv) if mask_[cand[v]] and area[cand[v]] == a}
-            coeffs[y] = 1
-            add(coeffs, -np.inf, 0)  # an area counts only if a group pick lies in it
-        add(
-            {nv + g * len(areas_) + r: 1 for r in range(len(areas_))},
-            MIN_GROUP_AREAS,
-            np.inf,
-        )
-    A = lil_matrix((len(rows), nv + n_y))
-    for i, coeffs in enumerate(rows):
-        for v, a in coeffs.items():
-            A[i, v] = a
+    add(np.ones(len(cand)), n, n)  # n picks in all
+    add(np.isin(cand, list(MANUAL_PICKS.values())), len(MANUAL_PICKS), np.inf)
+    for fov in np.unique(images[cand]):
+        add(images[cand] == fov, 0, 1)
+    for p in np.unique(patient):
+        add(patient[cand] == p, 1, MAX_PER_PATIENT)
+    for a in np.unique(area[cand]):
+        add(area[cand] == a, 0, 1)
+    for g in groups:
+        add(g[cand], MIN_PER_GROUP, np.inf)
     res = milp(
-        np.concatenate([cost_all[cand], np.zeros(n_y)]),
-        constraints=LinearConstraint(A.tocsr(), lb, ub),
-        integrality=np.ones(nv + n_y),
+        cost[cand],
+        constraints=LinearConstraint(lil_matrix(np.array(rows)).tocsr(), lb, ub),
+        integrality=np.ones(len(cand)),
         bounds=Bounds(0, 1),
     )
     if not res.success:
         raise RuntimeError(f"crop selection failed: {res.message}")
-    return cand[res.x[:nv] > 0.5]
+    return cand[res.x > 0.5]
 
 
 # Patients named with their tumour type, e.g. "SARCO219_T2 (MPNST)", in the panel's
@@ -1690,19 +1686,82 @@ def crop_label(i):
     return f"{patient}\n{treatment}"
 
 
+def inset_label(i):
+    """Treatment with dose, then patient, e.g. "Trametinib 10 µM\nNF0014_T1"; written
+    inside the slice crop of the cell in umap_data row i."""
+    row = umap_data.iloc[int(i)]
+    dose, unit = row["Metadata_Experiment_Dose"], row["Metadata_Experiment_Unit"]
+    treatment = row["Metadata_Experiment_Treatment"]
+    if not (pd.isna(dose) or pd.isna(unit)):
+        treatment += f" {dose:g}" + {"uM": " µM", "%": "%"}.get(unit, f" {unit}")
+    return f"{treatment}\n{row['Metadata_Biology_PatientTumor']}"
+
+
+def add_stain_legend(fig, ax, fontsize):
+    """One row naming the stain colours of the slice crops, under the patient legend."""
+    patients = ax.get_legend()
+    fig.canvas.draw()
+    box = patients.get_window_extent().transformed(ax.transAxes.inverted())
+    ax.add_artist(patients)
+    patients.set_clip_on(False)  # else the saved page is cropped to the axes
+    ax.legend(
+        handles=[
+            Rectangle((0, 0), 1, 1, fc=colour, ec="none", label=stain)
+            for stain, colour in zip(STAINS, SLICE_RGB)
+        ],
+        loc="upper center",
+        bbox_to_anchor=(0.5, box.y0 - 0.01),
+        frameon=False,
+        title="Stain",
+        fontsize=fontsize,
+        title_fontsize=fontsize + 2,
+        ncol=len(STAINS),
+        borderaxespad=0.0,
+    )
+
+
 # crops packed nearly edge to edge (min_spacing) and as large as that allows
 FRAME_3D = dict(
     per_side=PER_SIDE, frame_aspect=1.0, max_img_size=0.8, gap=0.0, min_spacing=1.02
 )
+# The single-cell PCA, in the row order of umap_data
+cell_keys = [
+    "Metadata_Biology_PatientTumor",
+    "Metadata_Experiment_WellFOV",
+    "Metadata_Object_ObjectID",
+]
+sc_pca = umap_data[cell_keys].merge(
+    pd.read_parquet(sc_pca_scores_path),
+    on=cell_keys,
+    how="left",
+    validate="one_to_one",
+)
+if sc_pca["PC1"].isna().any():
+    raise ValueError(
+        f"{sc_pca_scores_path.name} and {umap_data_file_path.name} hold different cells. "
+        "Run calculate_pca_and_baseline and 0.generate_umap on the same data."
+    )
+pc_plane = sc_pca[["PC1", "PC2"]].to_numpy()
+explained = (
+    pd.read_parquet(pca_drivers_path)
+    .query("profile == 'single_cells'")
+    .set_index("component")["explained_variance_ratio"]
+)
+axis_titles = [f"{pc} ({explained[pc]:.1%})" for pc in ["PC1", "PC2"]]
+
+HAS_FILES = {
+    p: os.path.isdir(p) and _mask_path({"Metadata_raw_image_filepath": p}).exists()
+    for p in pd.unique(images)
+}
 # Select, render each pick, and drop picks too dim to show (MIN_CROP_SIGNAL); repeat
 # until every crop shows its cell.
 EXCLUDE = set()
 while True:
-    idx_panel = select_constrained(embedding, per_side=PER_SIDE)
+    idx_panel = select_constrained(pc_plane, per_side=PER_SIDE)
     dim = {
         int(i)
         for i in idx_panel
-        if i not in MANUAL_PICKS.values() and render_cell(i, "mip") < MIN_CROP_SIGNAL
+        if i not in MANUAL_PICKS.values() and render_cell(i, "slice") < MIN_CROP_SIGNAL
     }
     if not dim:
         break
@@ -1720,31 +1779,54 @@ print(
     .to_string()
 )
 
-# The figure panel (top-down crops), then the same cells as 3D isometric renders
-for pdf_path, loader in [
-    (umap_image_frame_sc_pdf_path, cell_mip_loader),
-    (umap_image_frame_3d_pdf_path, cell_volume_loader),
+# The orientation of a UMAP is arbitrary. One that is taller than wide is turned by 90
+# degrees, because a narrow frame makes the labels along the top and bottom rows overlap.
+width, height = np.ptp(embedding, axis=0)
+umap_plane = embedding @ np.array([[0, -1], [1, 0]]) if height > width else embedding
+
+# The figure panel (slice crops around the PCA), then the same cells as 3D isometric
+# renders around the UMAP and around the PCA, as two pages of one PDF
+slice_text = dict(
+    inset_labels={int(i): inset_label(i) for i in idx_panel},
+    inset_scale_bar=(f"{SLICE_BAR_UM} µm", SLICE_BAR_UM / XY_UM / SLICE_PX),
+    inset_fontsize=12,
+)
+volume_text = dict(
+    crop_labels={int(i): crop_label(i) for i in idx_panel}, crop_label_fontsize=12
+)
+pca_view = dict(embedding=pc_plane, axis_titles=axis_titles)
+umap_view = dict(embedding=umap_plane, title="UMAP")
+for pdf_path, loader, text, views in [
+    (sc_pca_image_frame_pdf_path, cell_slice_loader, slice_text, [pca_view]),
+    (
+        umap_image_frame_3d_pdf_path,
+        cell_volume_loader,
+        volume_text,
+        [umap_view, {**pca_view, "title": "PCA"}],
+    ),
 ]:
     with PdfPages(pdf_path) as pdf:
-        fig, ax = umap_with_image_frame(
-            embedding,
-            np.arange(
-                len(umap_data)
-            ),  # images = row indices; the loader crops each cell
-            idx_panel,
-            labels=labels_patient_tumor,
-            palette=patient_tumor_palette,
-            legend_title="Patient",
-            loader=loader,
-            figsize=(26, 19),
-            point_size=8,
-            legend_fontsize=24,
-            label_bar_loc=None,
-            crop_labels={int(i): crop_label(i) for i in idx_panel},
-            crop_label_fontsize=17,
-            legend_loc="bottom",
-            legend_ncol=4,
-            **FRAME_3D,
-        )
-        pdf.savefig(fig, dpi=300, bbox_inches="tight")
-        plt.show()
+        for view in views:
+            fig, ax = umap_with_image_frame(
+                images=np.arange(
+                    len(umap_data)
+                ),  # row indices; the loader crops each cell
+                idx=idx_panel,
+                labels=labels_patient_tumor,
+                palette=patient_tumor_palette,
+                legend_title="Patient",
+                loader=loader,
+                figsize=(26, 19),
+                point_size=8,
+                legend_fontsize=20,
+                label_bar_loc=None,
+                legend_loc="bottom",
+                legend_ncol=4,
+                **view,
+                **text,
+                **FRAME_3D,
+            )
+            if loader is cell_slice_loader:
+                add_stain_legend(fig, ax, fontsize=20)
+            pdf.savefig(fig, dpi=SAVE_DPI, bbox_inches="tight")
+            plt.show()
