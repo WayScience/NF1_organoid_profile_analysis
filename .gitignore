@@ -201,3 +201,7 @@ figures/assembled_figure_3/data
 figures/assembled_figure_x/media/Whole_montage.png
 figures/assembled_figure_3/figures/umap_image_frame.pdf
 figures/assembled_figure_3/data/
+8.well_effects/trained_models/
+8.well_effects/model_results/
+8.well_effects/data_splits/
+8.well_effects/results/

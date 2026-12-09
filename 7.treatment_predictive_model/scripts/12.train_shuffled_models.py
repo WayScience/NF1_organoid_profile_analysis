@@ -1,0 +1,299 @@
+#!/usr/bin/env python
+# coding: utf-8
+
+# # Train shuffled-feature baselines for every model
+# Each classifier of this module is refit on shuffled features, to show how well it scores when the features carry no information about the label. A real model is only informative as far as it beats its shuffled version.
+#
+# - **Shuffle.** Every feature is permuted separately across cells with NumPy (`Generator.permutation`; `treatment_model_utils.permute_features`). Labels stay in place. Each feature keeps its distribution, but loses its link to the label and to the other features.
+# - **Only the model's own training cells are shuffled among themselves.** A per-patient model is shuffled within its patient, an all-patient model across its patients, and always only among the treatments it compares (e.g. one drug at one dose and DMSO).
+# - **Hyperparameters** (and the number of epochs) are those tuned for the matching real model; they are not tuned again.
+# - **`N_SHUFFLES` shuffles per model**, each with its own seed.
+# - **Test cells are the real model's test cells, not shuffled.** Real models are scored again here with the same code, and checked against the scores saved by `7` and `10`.
+#
+# Models covered: the cytotoxic and MEKi models (`1` per patient, `9` all patients) and the one-vs-DMSO models of every treatment and target in both scopes (`6`). One-vs-DMSO models are scored here on their own task (trained class vs. DMSO).
+#
+# Shuffled models are not saved: they are deterministic and quick to refit. Scores are plotted in `20.plot_shuffled_models.ipynb`.
+
+# In[ ]:
+
+
+import pathlib
+from functools import partial
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+from notebook_init_utils import init_notebook
+from tqdm import tqdm
+from tqdm.notebook import tqdm as tqdm_notebook
+from treatment_model_utils import (
+    MIN_TEST_CELLS,
+    SCORE_COLS,
+    binary_scores,
+    get_profile_set,
+    is_cached,
+    list_one_vs_dmso_models,
+    load_model,
+    load_profiles,
+    profile_set_paths,
+    shuffled_model_probabilities,
+)
+
+root_dir, in_notebook = init_notebook()
+progress_bar = tqdm_notebook if in_notebook else tqdm
+
+
+# In[ ]:
+
+
+# profile (featurization) set to run - set TREATMENT_MODEL_PROFILE_SET to
+# override; defaults to the 3D ZEDProfiler single-cell profiles (Figure 5)
+PROFILE_SET = get_profile_set()
+print(f"Profile set: {PROFILE_SET}")
+
+paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET)
+split_idx_file_path = paths["split_idx"].resolve(strict=True)
+model_dir = paths["trained_models"].resolve(strict=True)
+one_vs_dmso_dir = (model_dir / "one_vs_dmso").resolve(strict=True)
+model_results_dir = paths["model_results"]
+scope_metrics_path = model_results_dir / "scope_comparison_metrics.parquet"
+performance_path = model_results_dir / "one_vs_dmso_performance.parquet"
+shuffled_metrics_path = model_results_dir / "shuffled_model_metrics.parquet"
+
+
+# In[ ]:
+
+
+PATIENT_COL = "Metadata_Biology_PatientTumor"
+TREATMENT_COL = "Metadata_Experiment_Treatment"
+N_SHUFFLES = 5
+SEED = 0
+
+# same tasks as 1.train_binary_mlp_control: treatments mapped to 0 (DMSO) / 1
+BINARY_TASKS = {
+    "cytotoxic": {"DMSO": 0, "Staurosporine": 1, "Digoxin": 1},
+    "meki": {
+        "DMSO": 0,
+        "Binimetinib": 1,
+        "Mirdametinib": 1,
+        "Selumetinib": 1,
+        "Trametinib": 1,
+    },
+}
+
+
+# ## Load the profiles and the shared split
+# Skipped if the saved scores are newer than the split and every real model, and hold every score.
+
+# In[ ]:
+
+
+# only the models used below, so leftover files cannot make the scores stale
+model_paths = [
+    *sorted(model_dir.glob("binary_mlp_*.pt")),
+    *sorted(one_vs_dmso_dir.glob("*.pt")),
+]
+use_cached = is_cached(
+    [shuffled_metrics_path], inputs=[split_idx_file_path, *model_paths]
+) and set(SCORE_COLS) <= set(pq.read_schema(shuffled_metrics_path).names)
+if use_cached:
+    print("Using cached scores (set TREATMENT_MODEL_FORCE_RERUN=1 to recompute)")
+else:
+    indices_df = pd.read_parquet(split_idx_file_path)
+    df = load_profiles(pathlib.Path(root_dir), PROFILE_SET)
+    # split indices are positions into the unfiltered profile file (see
+    # 0.generate_data_splits.ipynb). Features are kept as arrays, metadata as
+    # narrow tables whose index is the array row.
+    features = df[
+        [col for col in df.columns if not col.startswith("Metadata_")]
+    ].to_numpy(dtype=np.float32)
+    metadata_df = df[[col for col in df.columns if col.startswith("Metadata_")]]
+    del df
+    X, split_dfs = {}, {}
+    for split in ("train", "test"):
+        positions = indices_df[f"{split}_idx"].dropna().astype(int).to_numpy()
+        X[split] = features[positions]
+        split_dfs[split] = metadata_df.iloc[positions].reset_index(drop=True)
+    del features, metadata_df
+    patients = sorted(split_dfs["train"][PATIENT_COL].unique())
+    print({split: len(split_df) for split, split_df in split_dfs.items()})
+
+
+# ## Each model's own train and test cells
+# One entry per trained model, rebuilt exactly as in the step that trained it.
+
+# In[ ]:
+
+
+def control_cells(
+    split_df: pd.DataFrame, task: str, patient: str | None
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Cells and labels of a cytotoxic / MEKi model, as in 1 and 9."""
+    cells = split_df[split_df[TREATMENT_COL].isin(BINARY_TASKS[task])]
+    if patient is not None:
+        cells = cells[cells[PATIENT_COL] == patient]
+    return cells, cells[TREATMENT_COL].map(BINARY_TASKS[task]).to_numpy(np.float32)
+
+
+def list_models() -> list[dict]:
+    """Every trained model: its file, and a function that returns its cells."""
+    models = []
+    for task in BINARY_TASKS:
+        for patient in (None, *patients):
+            scope = "all_patients" if patient is None else "per_patient"
+            models.append(
+                {
+                    "key": ("binary", task, task, scope),
+                    "path": model_dir / f"binary_mlp_{task}_{patient or scope}.pt",
+                    "cells": partial(control_cells, task=task, patient=patient),
+                }
+            )
+    for model in list_one_vs_dmso_models(
+        split_dfs["train"], split_dfs["test"], one_vs_dmso_dir
+    ):
+        models.append(
+            {
+                "key": ("one_vs_dmso", model.task, model.label, model.scope),
+                "path": model.path,
+                "cells": model.cells,
+            }
+        )
+    return models
+
+
+# ## Refit every model on shuffled features and score the test cells
+# `Metadata_shuffle` is -1 for the real model and 0 to `N_SHUFFLES - 1` for the shuffled ones.
+
+# In[ ]:
+
+
+def score_model(spec: dict) -> dict:
+    """Test-cell probabilities of a real model and of its shuffled versions."""
+    mlp = load_model(spec["path"])["model"].named_steps["mlp"]
+    fit_df, y_fit = spec["cells"](split_dfs["train"])
+    test_df, y_test = spec["cells"](split_dfs["test"])
+    X_test = X["test"][test_df.index]
+    shuffled_probs = shuffled_model_probabilities(
+        mlp,
+        X["train"][fit_df.index],
+        y_fit,
+        X_test,
+        n_shuffles=N_SHUFFLES,
+        seed=SEED,
+    )
+    return {
+        "patient": test_df[PATIENT_COL].to_numpy(),
+        "y_true": y_test,
+        # P(treated), (1 + N_SHUFFLES, cells), real model first
+        "probs": np.concatenate([mlp.predict_proba(X_test)[None], shuffled_probs])[
+            ..., 1
+        ],
+    }
+
+
+def metric_rows(scored: list[dict]) -> list[dict]:
+    """Scores per patient and pooled, for the real model and every shuffle.
+
+    ``scored`` holds one entry per model of the task and scope (one per
+    patient for per-patient models), pooled shuffle by shuffle.
+    """
+    patient = np.concatenate([result["patient"] for result in scored])
+    y_true = np.concatenate([result["y_true"] for result in scored])
+    probs = np.concatenate([result["probs"] for result in scored], axis=1)
+    groups = {"pooled": np.ones(len(patient), dtype=bool)}
+    groups.update({name: patient == name for name in np.unique(patient)})
+    return [
+        {
+            "Metadata_shuffle": i - 1,
+            PATIENT_COL: name,
+            "n_cells": int(mask.sum()),
+            **binary_scores(y_true[mask], probs[i, mask], min_cells=MIN_TEST_CELLS),
+        }
+        for i in range(1 + N_SHUFFLES)
+        for name, mask in groups.items()
+    ]
+
+
+# In[ ]:
+
+
+KEY_COLS = [
+    "Metadata_model_type",
+    "Metadata_task",
+    "Metadata_model",
+    "Metadata_model_scope",
+]
+if use_cached:
+    metrics_df = pd.read_parquet(shuffled_metrics_path)
+else:
+    scored_models = {}
+    scored_files = {}  # a target with one treatment shares that treatment's model
+    for spec in progress_bar(list_models(), desc="Shuffled models"):
+        # patients / tasks skipped in training have no saved model
+        if not spec["path"].exists():
+            print(f"Skipping {spec['path'].stem}: no real model")
+            continue
+        if spec["path"] not in scored_files:
+            scored_files[spec["path"]] = score_model(spec)
+        scored_models.setdefault(spec["key"], []).append(scored_files[spec["path"]])
+
+    metrics_df = pd.concat(
+        [
+            pd.DataFrame(metric_rows(scored)).assign(**dict(zip(KEY_COLS, key)))
+            for key, scored in scored_models.items()
+        ],
+        ignore_index=True,
+    ).assign(Metadata_split="test", Metadata_profile_set=PROFILE_SET)
+    metrics_df["Metadata_features"] = np.where(
+        metrics_df["Metadata_shuffle"] < 0, "real", "shuffled"
+    )
+
+
+# ## Check the real models against their saved scores
+# The real models must score the same here as in `10` (cytotoxic and MEKi models, per patient) and `7` (one-vs-DMSO models). A difference would mean that the cells rebuilt above are not the cells the model was trained and tested on.
+
+# In[ ]:
+
+
+real_df = metrics_df[metrics_df["Metadata_features"] == "real"]
+scope_df = pd.read_parquet(scope_metrics_path.resolve(strict=True))
+scope_df = scope_df[
+    (scope_df["Metadata_model_type"] == "binary")
+    & (scope_df["Metadata_split"] == "test")
+    & (scope_df[PATIENT_COL] != "pooled")
+]
+scope_df = scope_df.assign(Metadata_model=scope_df["Metadata_task"])
+one_vs_dmso_df = pd.read_parquet(performance_path.resolve(strict=True)).assign(
+    Metadata_model_type="one_vs_dmso"
+)
+saved_df = pd.concat([scope_df, one_vs_dmso_df], ignore_index=True).dropna(
+    subset=["average_precision"]
+)
+check_df = saved_df.merge(
+    real_df,
+    on=[*KEY_COLS, PATIENT_COL],
+    suffixes=("_saved", ""),
+    validate="one_to_one",
+)
+if len(check_df) != len(saved_df):
+    raise ValueError(f"Only {len(check_df)} of {len(saved_df)} saved scores matched")
+for metric in SCORE_COLS:
+    if not np.allclose(check_df[metric], check_df[f"{metric}_saved"], atol=1e-3):
+        raise ValueError(f"Real models' {metric} differs from the saved scores")
+print(f"{len(check_df)} real scores match the saved ones")
+
+if not use_cached:
+    metrics_df.to_parquet(shuffled_metrics_path, index=False)
+
+
+# In[ ]:
+
+
+metrics_df[metrics_df[PATIENT_COL] == "pooled"].groupby(
+    [
+        "Metadata_model_type",
+        "Metadata_task",
+        "Metadata_model_scope",
+        "Metadata_features",
+    ]
+)[list(SCORE_COLS)].agg(["mean", "std"]).round(3)
