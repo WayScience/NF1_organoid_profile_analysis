@@ -35,7 +35,9 @@ scores_path <- file.path(module_dir, "results", "baseline_pca_scores.parquet")
 drivers_path <- file.path(module_dir, "results", "pca_drivers.parquet")
 figures_dir <- file.path(module_dir, "figures")
 baseline_panel_path <- file.path(figures_dir, "baseline_panel.pdf")
-dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
+individual_dir <- file.path(figures_dir, "individual_plots")
+individual_plots_path <- file.path(individual_dir, "baseline_panel_plots.pdf")
+dir.create(individual_dir, recursive = TRUE, showWarnings = FALSE)
 
 # rows of the heatmap: features that differ most between tumor types, then between the
 # patients of each tumor type
@@ -51,6 +53,10 @@ RASTER_DPI <- 600
 PAGE_WIDTH <- 17
 HEATMAP_HEIGHT <- 10.5
 PCA_HEIGHT <- 5.8
+# Panel identifiers of this panel's plots, and their size on this page: 29 pt prints as 18 pt
+# once the panel is scaled to its place in Figure 3 (page width 17 in, figure width 10.4 in).
+TAGS <- LETTERS[10:15]
+TAG_SIZE <- 29
 level_labels <- c(
     tumor_type = "Between tumor types",
     patient = "Between patients of one tumor type",
@@ -195,19 +201,26 @@ plot_wells <- function(color_by, palette, color_title) {
         + theme(panel.grid = element_blank(), legend.position = "none")
     )
 }
-pca_row <- (
-    plot_wells("Metadata_Biology_TumorType", tumor_type_palette, "tumor type")
-    | plot_wells("Metadata_Biology_PatientTumor", patient_palette, "patient")
-    | plot_pc_scree(drivers, BASE_SIZE)
-    | (
+plots <- Map(
+    add_panel_tag,
+    list(
+        variance_plot,
+        wrap_elements(full = heatmap_grob),
+        plot_wells("Metadata_Biology_TumorType", tumor_type_palette, "tumor type"),
+        plot_wells("Metadata_Biology_PatientTumor", patient_palette, "patient"),
+        plot_pc_scree(drivers, BASE_SIZE),
         plot_pc_drivers(drivers, "Between wells of one patient", base_size = BASE_SIZE)
-        # the levels have the colours of the baseline variance plot
-        + theme(legend.position = "none")
-    )
+    ),
+    TAGS, TAG_SIZE
+)
+pca_row <- (
+    plots[[3]] | plots[[4]] | plots[[5]]
+    # in the panel, the levels have the colours of the baseline variance plot beside it
+    | (plots[[6]] + theme(legend.position = "none"))
 )
 
 feature_row <- (
-    (variance_plot | wrap_elements(full = heatmap_grob))
+    (plots[[1]] | plots[[2]])
     + plot_layout(widths = c(0.28, 0.72))
 )
 baseline_panel <- (
@@ -217,4 +230,12 @@ baseline_panel <- (
 save_plots_pdf(
     list(baseline_panel), baseline_panel_path,
     width = PAGE_WIDTH, height = HEATMAP_HEIGHT + PCA_HEIGHT
+)
+# every plot of the panel on a page of its own, without its letter; the scatters get the legends they share
+# with panel B in the figure
+plots[[3]] <- plots[[3]] + theme(legend.position = "right")
+plots[[4]] <- plots[[4]] + theme(legend.position = "right")
+save_plots_pdf(
+    lapply(plots, function(p) p + labs(tag = NULL)), individual_plots_path,
+    width = c(6, PAGE_WIDTH * 0.72, 7.5, 8, 6.5, 7.5), height = c(9, HEATMAP_HEIGHT, 6, 6.5, 6, 7)
 )

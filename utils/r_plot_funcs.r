@@ -1364,3 +1364,12 @@ plot_pc_loadings <- function(loadings, pc, n_features = 10, base_size = 14) {
         + theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
     )
 }
+
+add_panel_tag <- function(plot, tag, size) {
+    #' Letter a ggplot (or a patchwork element) with its panel identifier, bold, at its top left.
+    (
+        plot
+        + labs(tag = tag)
+        + theme(plot.tag = element_text(face = "bold", size = size), plot.tag.position = "topleft")
+    )
+}

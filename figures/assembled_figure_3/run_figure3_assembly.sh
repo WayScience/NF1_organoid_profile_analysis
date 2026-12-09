@@ -22,5 +22,6 @@ uvr run "$git_root"/figures/assembled_figure_3/scripts/heatmap_panel.r
 uvr run "$git_root"/figures/assembled_figure_3/scripts/pca_panel.r
 uvr run "$git_root"/figures/assembled_figure_3/scripts/baseline_panel.r
 uvr run "$git_root"/figures/assembled_figure_3/scripts/sc_pca_panel.r
+uvr run "$git_root"/figures/assembled_figure_3/scripts/umap_panel.r
 uvr run "$git_root"/figures/assembled_figure_3/scripts/assembled_figure_3.r
 

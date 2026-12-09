@@ -3,10 +3,11 @@
 
 # # Figure 3: PCA loadings and baseline (DMSO) feature differences
 #
-# Calculates the tables behind Figure 3 panels B-D:
+# Calculates the tables behind Figure 3 panels B-E:
 #
 # 1. **PCA** of three sets of profiles, with the loading of every feature and how much of every component lies between tumor types, between patients of one tumor type, and within patients: the consensus profiles (the same samples and features as the heatmaps), the untreated (DMSO) wells before normalization, and the single cells.
 # 2. **Baseline differences**: how untreated (DMSO) organoids differ between tumor types, between patients of the same tumor type, and between wells of the same patient.
+# 3. **UMAP of the untreated (DMSO) cells**, from the same features as the baseline part.
 #
 # The baseline part cannot use the normalized profiles. They are standardized to each patient's own DMSO cells, so every patient's mean DMSO profile is zero. For the same reason, the PCAs of the consensus profiles and of the single cells cannot show baseline differences between patients, only differences in response and spread; the PCA of the DMSO wells can. The baseline part uses the features from before normalization (`4.qc_profiles`), for exactly the cells in the pooled feature-selected profile.
 #
@@ -17,6 +18,7 @@
 
 import numpy as np
 import pandas as pd
+import umap
 from notebook_init_utils import init_notebook
 from scipy.stats import f_oneway, kruskal
 from sklearn.decomposition import PCA
@@ -45,6 +47,7 @@ results_dir.mkdir(parents=True, exist_ok=True)
 pca_scores_path = results_dir / "pca_scores.parquet"
 baseline_pca_scores_path = results_dir / "baseline_pca_scores.parquet"
 sc_pca_scores_path = results_dir / "sc_pca_scores.parquet"
+dmso_umap_path = results_dir / "dmso_umap.parquet"
 pca_drivers_path = results_dir / "pca_drivers.parquet"
 pca_loadings_path = results_dir / "pca_loadings.parquet"
 baseline_patient_means_path = results_dir / "baseline_patient_means.parquet"
@@ -63,6 +66,13 @@ N_COMPONENTS = 10
 # single cells: scaled feature values are limited to this many SD, because a few cells have
 # values of hundreds of SD that would otherwise define components
 SC_CLIP_SD = 5
+# as in 1.EDA/0.generate_umap, so that the DMSO UMAP and the UMAP of all cells compare
+UMAP_SETTINGS = {
+    "n_neighbors": 50,
+    "min_dist": 0.0,
+    "metric": "cosine",
+    "repulsion_strength": 2,
+}
 N_PERMUTATIONS = 9999
 SEED = 0
 
@@ -289,6 +299,24 @@ baseline_scores = pd.concat(
 )
 baseline_scores[TUMOR_TYPE] = baseline_scores[PATIENT].map(tumor_types)
 baseline_scores.to_parquet(baseline_pca_scores_path, index=False)
+
+
+# ## UMAP of the DMSO cells
+# One UMAP of the untreated cells only, from the features before normalization, so that it shows how patients and tumor types differ at baseline. Features are scaled over all DMSO cells and limited to `SC_CLIP_SD`, as for the PCA of the single cells.
+
+# In[ ]:
+
+
+umap_cells = raw_dmso.dropna(subset=feature_columns)
+dmso_scaled = StandardScaler().fit_transform(umap_cells[feature_columns].astype(float))
+dmso_embedding = umap.UMAP(**UMAP_SETTINGS, random_state=SEED).fit_transform(
+    np.clip(dmso_scaled, -SC_CLIP_SD, SC_CLIP_SD)
+)
+dmso_umap = umap_cells[CELL_KEYS + [WELL]].reset_index(drop=True)
+dmso_umap[["UMAP1", "UMAP2"]] = dmso_embedding
+dmso_umap[TUMOR_TYPE] = dmso_umap[PATIENT].map(tumor_types)
+dmso_umap.to_parquet(dmso_umap_path, index=False)
+print(f"{len(dmso_umap)} of {len(raw_dmso)} DMSO cells in the UMAP")
 
 
 # ## PCA of the single cells

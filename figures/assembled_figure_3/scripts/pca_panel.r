@@ -33,7 +33,9 @@ loadings_path <- file.path(module_dir, "results", "pca_loadings.parquet")
 drivers_path <- file.path(module_dir, "results", "pca_drivers.parquet")
 figures_dir <- file.path(module_dir, "figures")
 pca_panel_path <- file.path(figures_dir, "pca_panel.pdf")
-dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
+individual_dir <- file.path(figures_dir, "individual_plots")
+individual_plots_path <- file.path(individual_dir, "pca_panel_plots.pdf")
+dir.create(individual_dir, recursive = TRUE, showWarnings = FALSE)
 
 PROFILE <- "consensus"
 # the components on the scatter plots' axes, and how many features to name for each
@@ -44,6 +46,10 @@ BASE_SIZE <- 14
 RASTER_DPI <- 600
 PAGE_WIDTH <- 15
 PAGE_HEIGHT <- 15.5
+# Panel identifiers of this panel's plots, and their size on this page: 27 pt prints as 18 pt
+# once the panel is scaled to its place in Figure 3 (page width 15 in, figure width 9.6 in).
+TAGS <- LETTERS[4:9]
+TAG_SIZE <- 27
 
 scores <- arrow::read_parquet(scores_path) %>%
     mutate(
@@ -97,15 +103,22 @@ scores_by_patient <- plot_scores("patient", patient_palette, "Patient")
 
 loading_plots <- lapply(COMPONENTS, function(pc) plot_pc_loadings(loadings, pc, N_TOP_FEATURES, BASE_SIZE))
 
-driver_row <- (
-    plot_pc_scree(drivers, BASE_SIZE)
-    | plot_pc_drivers(drivers, "Between treatments of one patient", base_size = BASE_SIZE)
+plots <- Map(
+    add_panel_tag,
+    list(
+        scores_by_tumor_type, scores_by_patient,
+        plot_pc_scree(drivers, BASE_SIZE),
+        plot_pc_drivers(drivers, "Between treatments of one patient", base_size = BASE_SIZE),
+        loading_plots[[1]], loading_plots[[2]]
+    ),
+    TAGS, TAG_SIZE
 )
+driver_row <- plots[[3]] | plots[[4]]
 
 # each row is laid out on its own, so the long feature names do not indent the scatters
-score_row <- scores_by_tumor_type | scores_by_patient
+score_row <- plots[[1]] | plots[[2]]
 loading_row <- (
-    (loading_plots[[1]] | loading_plots[[2]])
+    (plots[[5]] | plots[[6]])
     + plot_layout(guides = "collect")
     & theme(legend.position = "bottom")
 )
@@ -114,3 +127,8 @@ pca_panel <- (
     + plot_layout(heights = c(1.1, 1.1, 1))
 )
 save_plots_pdf(list(pca_panel), pca_panel_path, width = PAGE_WIDTH, height = PAGE_HEIGHT)
+# every plot of the panel on a page of its own, without its letter
+save_plots_pdf(
+    lapply(plots, function(p) p + labs(tag = NULL)), individual_plots_path,
+    width = c(8, 8.5, 6.5, 7.5, 8.5, 8.5), height = c(6.5, 6.5, 6, 7, 6, 6)
+)

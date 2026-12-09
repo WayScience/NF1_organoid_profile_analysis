@@ -33,7 +33,9 @@ consensus_path <- file.path(
 )
 figures_dir <- file.path(root_dir, "figures", "assembled_figure_3", "figures")
 heatmap_panel_path <- file.path(figures_dir, "heatmap_panel.pdf")
-dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
+individual_dir <- file.path(figures_dir, "individual_plots")
+individual_plots_path <- file.path(individual_dir, "heatmap_panel_plots.pdf")
+dir.create(individual_dir, recursive = TRUE, showWarnings = FALSE)
 
 # Text sizes (pt) and dimensions at the panel's printed size
 FONT_TITLE <- 20
@@ -47,6 +49,10 @@ TITLE_HEIGHT <- 0.4
 BODY_HEIGHT <- unit(145, "mm")
 # the heatmap bodies are images of about 75 ppi x this factor: at least 600 ppi
 RASTER_QUALITY <- 9
+# Panel identifiers of this panel's plots, and their size on this page: 25 pt prints as 18 pt
+# once the panel is scaled to its place in Figure 3 (page width 28 in, figure width 20 in).
+TAGS <- c("A", "B", "C")
+TAG_SIZE <- 25
 
 df <- arrow::read_parquet(consensus_path)
 # NF0037_T1_CQ1 is a separate analysis; samples without a treatment are an incomplete
@@ -134,7 +140,8 @@ feature_annotation <- rowAnnotation(
     Channel = feature_annotations$channel,
     col = right_colors,
     show_legend = FALSE,
-    annotation_name_side = "bottom",
+    # names above the colour bars, reading upwards
+    annotation_name_side = "top",
     annotation_name_rot = 90,
     annotation_name_gp = gpar(fontsize = FONT_ANNOTATION),
     simple_anno_size = unit(4, "mm")
@@ -179,23 +186,29 @@ sample_order <- order(
     metadata$Metadata_Biology_PatientTumor, metadata$Metadata_Experiment_Treatment,
     metadata$Metadata_Experiment_Dose
 )
-heatmaps <- list(
-    `Clustered by tumor type` = draw_profiles(
-        show_names = TRUE,
-        column_split = factor(metadata$Metadata_Biology_TumorType, levels = names(tumor_type_palette)),
-        cluster_column_slices = FALSE, column_gap = unit(1.5, "mm")
-    ),
-    `Clustered by drug` = draw_profiles(
-        column_split = metadata$Metadata_Experiment_Treatment,
-        cluster_column_slices = FALSE, column_title_rot = 90, column_gap = unit(0.8, "mm")
-    ),
-    Unclustered = draw_profiles(
-        cluster = FALSE, column_order = sample_order, row_order = order(feature_columns)
+# In the panel only the first heatmap names the sample annotations; on the pages of the
+# individual plots every heatmap does.
+make_heatmaps <- function(all_names) {
+    list(
+        `Clustered by tumor type` = draw_profiles(
+            show_names = TRUE,
+            column_split = factor(metadata$Metadata_Biology_TumorType, levels = names(tumor_type_palette)),
+            cluster_column_slices = FALSE, column_gap = unit(1.5, "mm")
+        ),
+        `Clustered by drug` = draw_profiles(
+            show_names = all_names, column_split = metadata$Metadata_Experiment_Treatment,
+            cluster_column_slices = FALSE, column_title_rot = 90, column_gap = unit(0.8, "mm")
+        ),
+        Unclustered = draw_profiles(
+            show_names = all_names, cluster = FALSE, column_order = sample_order,
+            row_order = order(feature_columns)
+        )
     )
-)
+}
+heatmaps <- make_heatmaps(all_names = FALSE)
 
 # one row of legends under the heatmaps
-legends <- packLegend(
+legend_list <- list(
     do.call(Legend, c(
         list(col_fun = value_col_fun, legend_height = unit(30, "mm")),
         legend_param("Normalized\nfeature value")
@@ -206,17 +219,28 @@ legends <- packLegend(
     annotation_legend("Tumor type", metadata$Metadata_Biology_TumorType, top_colors$`Tumor type`),
     annotation_legend("Compartment", feature_annotations$compartment, right_colors$Compartment),
     annotation_legend("Feature type", feature_annotations$feature_type, right_colors$`Feature type`),
-    annotation_legend("Channel", feature_annotations$channel, right_colors$Channel),
-    direction = "horizontal", column_gap = unit(8, "mm")
+    annotation_legend("Channel", feature_annotations$channel, right_colors$Channel)
 )
+pack_legends <- function(...) {
+    do.call(packLegend, c(legend_list, list(direction = "horizontal", column_gap = unit(8, "mm"), ...)))
+}
+legends <- pack_legends()
+
+draw_title <- function(title, tag) {
+    #' The title of one heatmap, with its panel identifier at the left.
+    grid.text(title, gp = gpar(fontsize = FONT_TITLE, fontface = "bold"))
+    grid.text(tag, x = unit(0, "npc"), just = "left", gp = gpar(fontsize = TAG_SIZE, fontface = "bold"))
+}
 
 # The heatmaps have equal bodies but different headers (drug names are tall, the
 # unclustered one has no dendrogram), so each gets a viewport of its own height, aligned
 # at the bottom: the bodies then line up.
-pdf(NULL, width = PAGE_WIDTH, height = PAGE_WIDTH)
-drawn <- lapply(heatmaps, draw)
-heights <- lapply(drawn, function(ht) convertHeight(ComplexHeatmap:::height(ht), "inches", valueOnly = TRUE))
-invisible(dev.off())
+drawn_heights <- function(heatmaps) {
+    pdf(NULL, width = PAGE_WIDTH, height = PAGE_WIDTH)
+    on.exit(dev.off())
+    lapply(heatmaps, function(ht) convertHeight(ComplexHeatmap:::height(draw(ht)), "inches", valueOnly = TRUE))
+}
+heights <- drawn_heights(heatmaps)
 # a little room around the tallest heatmap
 page_height <- TITLE_HEIGHT + max(unlist(heights)) + 0.2 + LEGEND_HEIGHT
 
@@ -229,7 +253,7 @@ pushViewport(viewport(layout = grid.layout(
 )))
 for (i in seq_along(heatmaps)) {
     pushViewport(viewport(layout.pos.row = 1, layout.pos.col = i))
-    grid.text(names(heatmaps)[i], gp = gpar(fontsize = FONT_TITLE, fontface = "bold"))
+    draw_title(names(heatmaps)[i], TAGS[i])
     popViewport()
     pushViewport(viewport(layout.pos.row = 2, layout.pos.col = i))
     pushViewport(viewport(y = 0, just = "bottom", height = unit(heights[[i]], "inches")))
@@ -240,3 +264,38 @@ pushViewport(viewport(layout.pos.row = 3, layout.pos.col = 1:3))
 draw(legends)
 popViewport(2)
 invisible(dev.off())
+
+# Individual plots: one heatmap per page, without its letter, with the legends wrapped to the page width
+individual_heatmaps <- make_heatmaps(all_names = TRUE)
+individual_heights <- drawn_heights(individual_heatmaps)
+page_widths <- PAGE_WIDTH * column_widths / sum(column_widths)
+draw_individual_page <- function(i, page_legends, legend_height) {
+    # evaluated now: the page is drawn after the loop has moved on
+    force(i)
+    force(page_legends)
+    force(legend_height)
+    function() {
+        pushViewport(viewport(layout = grid.layout(
+            nrow = 3, ncol = 1,
+            heights = unit(c(TITLE_HEIGHT, individual_heights[[i]], legend_height), "inches")
+        )))
+        pushViewport(viewport(layout.pos.row = 1))
+        draw_title(names(individual_heatmaps)[i], "")
+        popViewport()
+        pushViewport(viewport(layout.pos.row = 2))
+        draw(individual_heatmaps[[i]], newpage = FALSE)
+        popViewport()
+        pushViewport(viewport(layout.pos.row = 3))
+        draw(page_legends)
+        popViewport(2)
+    }
+}
+pages <- list()
+page_heights <- numeric(0)
+for (i in seq_along(individual_heatmaps)) {
+    page_legends <- pack_legends(max_width = unit(page_widths[i] - 0.4, "inches"), row_gap = unit(5, "mm"))
+    legend_height <- convertHeight(ComplexHeatmap:::height(page_legends), "inches", valueOnly = TRUE) + 0.3
+    pages[[i]] <- draw_individual_page(i, page_legends, legend_height)
+    page_heights[i] <- TITLE_HEIGHT + individual_heights[[i]] + legend_height + 0.2
+}
+save_plots_pdf(pages, individual_plots_path, width = page_widths, height = page_heights)

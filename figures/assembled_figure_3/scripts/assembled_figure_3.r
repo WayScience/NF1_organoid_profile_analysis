@@ -31,6 +31,7 @@ module_dir <- file.path(root_dir, "figures", "assembled_figure_3")
 source_panels_dir <- file.path(module_dir, "data", "source_panels")
 media_dir <- file.path(module_dir, "media")
 figures_dir <- file.path(module_dir, "figures")
+individual_dir <- file.path(figures_dir, "individual_plots")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 
 pad_image_to_aspect <- function(img, target_aspect, gravity = "center") {
@@ -109,52 +110,63 @@ pca_path <- file.path(figures_dir, "pca_panel.pdf")
 baseline_path <- file.path(figures_dir, "baseline_panel.pdf")
 sc_pca_crops_path <- file.path(figures_dir, "sc_pca_image_frame.pdf")
 sc_pca_path <- file.path(figures_dir, "sc_pca_panel.pdf")
+umap_path <- file.path(figures_dir, "umap_panel.pdf")
 
 aspect_a <- trimmed_aspect(heatmap_path, page = 1)
 aspect_b <- trimmed_aspect(pca_path, page = 1)
 aspect_c <- trimmed_aspect(baseline_path, page = 1)
 aspect_d <- trimmed_aspect(sc_pca_crops_path, page = 1)
 aspect_d_lower <- trimmed_aspect(sc_pca_path, page = 1)
+aspect_e <- trimmed_aspect(umap_path, page = 1)
 
 # Layout (tags follow position):
 #   A heatmaps (full width)
 #   B PCA | C baseline differences
-#   D single-cell PCA with crops (full width)
-#     its scree, variance share and loading plots (full width, part of D)
+#   single cells by tumor type, scree, variance share and loading plots (full width)
+#   UMAPs of all cells and of the DMSO cells (full width)
+#   single-cell PCA with crops (full width)
 # B and C split their row's width so that both fill their cells at the same height.
 fig_width <- 20
 left_col_width <- fig_width * aspect_b / (aspect_b + aspect_c)
 right_col_width <- fig_width - left_col_width
 
-# The crops of D fill its corners, so its row is taller by the height of the panel letter.
+# The UMAPs and the crops fill their corners, so their rows are taller by the height of the
+# panel letter.
 tag_space <- 0.4
 row_heights <- c(
     fig_width / aspect_a,
     left_col_width / aspect_b,
-    fig_width / aspect_d + tag_space,
-    fig_width / aspect_d_lower
+    fig_width / aspect_d_lower,
+    fig_width / aspect_e + tag_space,
+    fig_width / aspect_d + tag_space
 )
 
 panel_a <- embed_pdf_page_panel(heatmap_path, page = 1, target_aspect = fig_width / row_heights[1])
 panel_b <- embed_pdf_page_panel(pca_path, page = 1, target_aspect = left_col_width / row_heights[2])
 panel_c <- embed_pdf_page_panel(baseline_path, page = 1, target_aspect = right_col_width / row_heights[2])
 panel_d <- embed_pdf_page_panel(
-    sc_pca_crops_path, page = 1, target_aspect = fig_width / row_heights[3], gravity = "south"
+    sc_pca_crops_path, page = 1, target_aspect = fig_width / row_heights[5], gravity = "south"
 )
-panel_d_lower <- embed_pdf_page_panel(sc_pca_path, page = 1, target_aspect = fig_width / row_heights[4])
+panel_d_lower <- embed_pdf_page_panel(sc_pca_path, page = 1, target_aspect = fig_width / row_heights[3])
+panel_e <- embed_pdf_page_panel(
+    umap_path, page = 1, target_aspect = fig_width / row_heights[4], gravity = "south"
+)
 
 row_gap <- 0.4
-fig_height <- sum(row_heights) + 3 * row_gap
+fig_height <- sum(row_heights) + 4 * row_gap
 dims <- set_plot_size(fig_width, fig_height)
 
 assembled_figure <- (
     wrap_plots(
-        A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_d_lower,
-        design = "AA\n##\nBC\n##\nDD\n##\nEE",
+        A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_d_lower, F = panel_e,
+        design = "AA\n##\nBC\n##\nEE\n##\nFF\n##\nDD",
         widths = c(left_col_width, right_col_width),
-        heights = c(row_heights[1], row_gap, row_heights[2], row_gap, row_heights[3], row_gap, row_heights[4])
+        heights = c(
+            row_heights[1], row_gap, row_heights[2], row_gap, row_heights[3], row_gap,
+            row_heights[4], row_gap, row_heights[5]
+        )
     )
-    + plot_annotation(tag_levels = list(c("A", "B", "C", "D", "")))
+    + plot_annotation(tag_levels = list(c("", "", "", "Y", "", "")))
     & theme(plot.margin = margin(2, 2, 2, 2), plot.tag = element_text(face = "bold", size = 18))
 )
 
@@ -163,3 +175,25 @@ save_ggplot(
     file.path(figures_dir, "assembled_figure_3.png"),
     width = dims$width, height = dims$height, dpi = 300, limitsize = FALSE
 )
+
+# Every plot on a page of its own, in the order of its panel identifier (A-Y): the pages
+# saved by each panel notebook, and the single-cell PCA with crops (Y) from its PDF
+crops_page <- file.path(tempdir(), "sc_pca_image_frame_page_1.pdf")
+status <- system2("pdfseparate", c("-f", 1, "-l", 1, sc_pca_crops_path, crops_page))
+if (status != 0) stop("pdfseparate failed with status ", status)
+individual_pages <- c(
+    file.path(
+        individual_dir,
+        c(
+            "heatmap_panel_plots.pdf", "pca_panel_plots.pdf", "baseline_panel_plots.pdf",
+            "sc_pca_panel_plots.pdf", "umap_panel_plots.pdf"
+        )
+    ),
+    crops_page
+)
+missing <- individual_pages[!file.exists(individual_pages)]
+if (length(missing) > 0) stop("missing ", paste(missing, collapse = ", "), " - run the panel notebooks first.")
+status <- system2(
+    "pdfunite", c(individual_pages, file.path(figures_dir, "assembled_figure_3_individual_plots.pdf"))
+)
+if (status != 0) stop("pdfunite failed with status ", status)
