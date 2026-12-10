@@ -192,6 +192,7 @@ shippable_dir.zip
 4.linear_modeling/figures/variate_class_plots/
 4.linear_modeling/results/
 5.differential_analysis/results/
+5.differential_analysis/figures/
 interactive_dashboard/data/
 7.treatment_predictive_model/trained_models/
 7.treatment_predictive_model/model_results/
@@ -201,3 +202,6 @@ figures/assembled_figure_3/data
 figures/assembled_figure_x/media/Whole_montage.png
 figures/assembled_figure_3/figures/umap_image_frame.pdf
 figures/assembled_figure_3/data/
+figures/assembled_figure_4/results
+figures/assembled_figure_4/data
+

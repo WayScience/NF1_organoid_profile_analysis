@@ -177,11 +177,19 @@ requires = ["BiocGenerics"]
 
 [[package]]
 name = "S7"
-version = "1.0.0"
+version = "1.0.1"
 source = "cran"
-raw_version = "1.0.0"
-url = "https://cran.r-project.org/src/contrib/S7_1.0.0.tar.gz"
-checksum = "md5:efb87f59334cee4c9ea0a8af20bf80e6"
+raw_version = "1.0.1"
+url = "https://cran.r-project.org/src/contrib/S7_1.0.1.tar.gz"
+checksum = "md5:1030630e277f50edf0879dd9f052ab11"
+
+[[package]]
+name = "SnowballC"
+version = "0.7.1"
+source = "cran"
+raw_version = "0.7.1"
+url = "https://cran.r-project.org/src/contrib/SnowballC_0.7.1.tar.gz"
+checksum = "md5:c95c904382d30d7256d1fa710f9327f0"
 
 [[package]]
 name = "VennDiagram"
@@ -194,11 +202,11 @@ requires = ["futile.logger"]
 
 [[package]]
 name = "admisc"
-version = "0.41.0"
+version = "0.42.0"
 source = "cran"
-raw_version = "0.41"
-url = "https://cran.r-project.org/src/contrib/admisc_0.41.tar.gz"
-checksum = "md5:c1ec72043affe81b2cdf5813989cfd85"
+raw_version = "0.42"
+url = "https://cran.r-project.org/src/contrib/admisc_0.42.tar.gz"
+checksum = "md5:d9031a05b1a8c95e9bf1a2767e7ddc1b"
 
 [[package]]
 name = "aplot"
@@ -220,11 +228,11 @@ requires = [
 
 [[package]]
 name = "arrow"
-version = "26.0.0"
+version = "26.0.1-4.1"
 source = "cran"
-raw_version = "26.0.0"
-url = "https://cran.r-project.org/src/contrib/arrow_26.0.0.tar.gz"
-checksum = "md5:856f159373ecc6746d3eef6e963993b0"
+raw_version = "26.0.1.1"
+url = "https://cran.r-project.org/src/contrib/arrow_26.0.1.1.tar.gz"
+checksum = "md5:2742553165b2d561699fabde63d01845"
 requires = [
     "assertthat",
     "bit64",
@@ -420,6 +428,14 @@ url = "https://cran.r-project.org/src/contrib/commonmark_2.0.0.tar.gz"
 checksum = "md5:ac18da7841af62e8c457dd4872cce1ba"
 
 [[package]]
+name = "coop"
+version = "0.6.3"
+source = "cran"
+raw_version = "0.6-3"
+url = "https://cran.r-project.org/src/contrib/coop_0.6-3.tar.gz"
+checksum = "md5:b6e2755b67964b2fb4f204c6a9ef944c"
+
+[[package]]
 name = "cowplot"
 version = "1.2.0"
 source = "cran"
@@ -466,11 +482,11 @@ requires = [
 
 [[package]]
 name = "curl"
-version = "8.1.0"
+version = "8.2.0"
 source = "cran"
-raw_version = "8.1.0"
-url = "https://cran.r-project.org/src/contrib/curl_8.1.0.tar.gz"
-checksum = "md5:196b1c5e8adafec4b5bb9123864b52b4"
+raw_version = "8.2.0"
+url = "https://cran.r-project.org/src/contrib/curl_8.2.0.tar.gz"
+checksum = "md5:a810c0e6f0f25acadc19cde82ab3690a"
 
 [[package]]
 name = "desc"
@@ -760,11 +776,11 @@ requires = [
 
 [[package]]
 name = "ggfun"
-version = "0.2.2"
+version = "0.2.3"
 source = "cran"
-raw_version = "0.2.2"
-url = "https://cran.r-project.org/src/contrib/ggfun_0.2.2.tar.gz"
-checksum = "md5:04814613a86523a50ff46897742ab1ff"
+raw_version = "0.2.3"
+url = "https://cran.r-project.org/src/contrib/ggfun_0.2.3.tar.gz"
+checksum = "md5:aa6d2c00e5726084c62b16c81bf39957"
 requires = [
     "cli",
     "dplyr",
@@ -776,11 +792,11 @@ requires = [
 
 [[package]]
 name = "ggplot2"
-version = "4.0.4"
+version = "4.0.5"
 source = "cran"
-raw_version = "4.0.4"
-url = "https://cran.r-project.org/src/contrib/ggplot2_4.0.4.tar.gz"
-checksum = "md5:311e2e3e31a41b99269a46575056c10f"
+raw_version = "4.0.5"
+url = "https://cran.r-project.org/src/contrib/ggplot2_4.0.5.tar.gz"
+checksum = "md5:ba96c12969c5e36ffbce18e08c0c4695"
 requires = [
     "cli",
     "gtable",
@@ -809,11 +825,11 @@ requires = [
 
 [[package]]
 name = "ggrastr"
-version = "1.0.2"
+version = "1.0.3"
 source = "cran"
-raw_version = "1.0.2"
-url = "https://cran.r-project.org/src/contrib/ggrastr_1.0.2.tar.gz"
-checksum = "md5:c255ae3787f2c84223965f64d0c58e3a"
+raw_version = "1.0.3"
+url = "https://cran.r-project.org/src/contrib/ggrastr_1.0.3.tar.gz"
+checksum = "md5:cfe63e603a9037b0dc16c30a08b4e234"
 requires = [
     "ggplot2",
     "Cairo",
@@ -1128,6 +1144,15 @@ requires = [
 ]
 
 [[package]]
+name = "lsa"
+version = "0.73.4"
+source = "cran"
+raw_version = "0.73.4"
+url = "https://cran.r-project.org/src/contrib/lsa_0.73.4.tar.gz"
+checksum = "md5:800050d8d24b24ab3f89a551974cb5c7"
+requires = ["SnowballC"]
+
+[[package]]
 name = "magick"
 version = "2.9.1"
 source = "cran"
@@ -1191,11 +1216,11 @@ requires = [
 
 [[package]]
 name = "openssl"
-version = "2.5.0"
+version = "3.0.0"
 source = "cran"
-raw_version = "2.5.0"
-url = "https://cran.r-project.org/src/contrib/openssl_2.5.0.tar.gz"
-checksum = "md5:70a9af88c771af0cec26fec55a5c780c"
+raw_version = "3.0.0"
+url = "https://cran.r-project.org/src/contrib/openssl_3.0.0.tar.gz"
+checksum = "md5:e3c047131c310274ba5e439668a8b44b"
 requires = ["askpass"]
 
 [[package]]
@@ -1442,11 +1467,11 @@ requires = [
 
 [[package]]
 name = "ragg"
-version = "1.5.2"
+version = "1.6.0"
 source = "cran"
-raw_version = "1.5.2"
-url = "https://cran.r-project.org/src/contrib/ragg_1.5.2.tar.gz"
-checksum = "md5:3913bca155c1e59f2183657a08a30b63"
+raw_version = "1.6.0"
+url = "https://cran.r-project.org/src/contrib/ragg_1.6.0.tar.gz"
+checksum = "md5:0437c0af2b72c46b29185275bb302903"
 requires = [
     "systemfonts",
     "textshaping",
@@ -1544,11 +1569,11 @@ requires = [
 
 [[package]]
 name = "roxygen2"
-version = "8.1.1"
+version = "8.1.2"
 source = "cran"
-raw_version = "8.1.1"
-url = "https://cran.r-project.org/src/contrib/roxygen2_8.1.1.tar.gz"
-checksum = "md5:9c8666c36cdff91561fa7176dae67c98"
+raw_version = "8.1.2"
+url = "https://cran.r-project.org/src/contrib/roxygen2_8.1.2.tar.gz"
+checksum = "md5:ce146c075b39f718226cf313faa23c1a"
 requires = [
     "brew",
     "cli",
@@ -1674,11 +1699,11 @@ requires = [
 
 [[package]]
 name = "slam"
-version = "0.1.56"
+version = "0.1.57"
 source = "cran"
-raw_version = "0.1-56"
-url = "https://cran.r-project.org/src/contrib/slam_0.1-56.tar.gz"
-checksum = "md5:4890ea226e37c59ee7c8dcc3ddb78838"
+raw_version = "0.1-57"
+url = "https://cran.r-project.org/src/contrib/slam_0.1-57.tar.gz"
+checksum = "md5:40804072b9b4d8a12dca118fac9608ae"
 
 [[package]]
 name = "sourcetools"
@@ -1723,11 +1748,11 @@ checksum = "md5:ffb4244c6d4cacdd4ac8ef187699707c"
 
 [[package]]
 name = "systemfonts"
-version = "1.3.3"
+version = "1.3.5"
 source = "cran"
-raw_version = "1.3.3"
-url = "https://cran.r-project.org/src/contrib/systemfonts_1.3.3.tar.gz"
-checksum = "md5:db0e538d68e478ef0eaa970fe3f6411c"
+raw_version = "1.3.5"
+url = "https://cran.r-project.org/src/contrib/systemfonts_1.3.5.tar.gz"
+checksum = "md5:1ce6a378b694f9c5f0ed9e0289ec7fdc"
 requires = [
     "base64enc",
     "jsonlite",
@@ -1833,11 +1858,11 @@ requires = [
 
 [[package]]
 name = "tinytex"
-version = "0.61.0"
+version = "0.62.0"
 source = "cran"
-raw_version = "0.61"
-url = "https://cran.r-project.org/src/contrib/tinytex_0.61.tar.gz"
-checksum = "md5:67e114649aa529e1631baed939110e97"
+raw_version = "0.62"
+url = "https://cran.r-project.org/src/contrib/tinytex_0.62.tar.gz"
+checksum = "md5:192393cbbb5f719b95177604840506cf"
 requires = ["xfun"]
 
 [[package]]
@@ -1972,11 +1997,11 @@ requires = [
 
 [[package]]
 name = "watcher"
-version = "0.2.2"
+version = "0.2.3"
 source = "cran"
-raw_version = "0.2.2"
-url = "https://cran.r-project.org/src/contrib/watcher_0.2.2.tar.gz"
-checksum = "md5:c0f4049028385b1a98b3a8b8661cf247"
+raw_version = "0.2.3"
+url = "https://cran.r-project.org/src/contrib/watcher_0.2.3.tar.gz"
+checksum = "md5:bfae6f4744dfe60302972bd20a784ff1"
 requires = [
     "later",
     "R6",
@@ -2001,11 +2026,11 @@ checksum = "md5:121bf3699aadb9d1b47d648964b934f8"
 
 [[package]]
 name = "xfun"
-version = "0.62.0"
+version = "0.63.0"
 source = "cran"
-raw_version = "0.62"
-url = "https://cran.r-project.org/src/contrib/xfun_0.62.tar.gz"
-checksum = "md5:93bc01d797fcdf1e4014998e4c248bd7"
+raw_version = "0.63"
+url = "https://cran.r-project.org/src/contrib/xfun_0.63.tar.gz"
+checksum = "md5:7cd98bde947d959ebede747698411d85"
 
 [[package]]
 name = "xml2"
@@ -2046,16 +2071,15 @@ checksum = "md5:6beea9b09717960f6c79fcbc1e129c41"
 
 [[package]]
 name = "yulab.utils"
-version = "0.2.6"
+version = "0.2.7"
 source = "cran"
-raw_version = "0.2.6"
-url = "https://cran.r-project.org/src/contrib/yulab.utils_0.2.6.tar.gz"
-checksum = "md5:a6eb9c0e13d9257dd3e07e2acffa6954"
+raw_version = "0.2.7"
+url = "https://cran.r-project.org/src/contrib/yulab.utils_0.2.7.tar.gz"
+checksum = "md5:83c86c74aa2ecd66749abca08bf60687"
 requires = [
     "cli",
     "digest",
     "fs",
-    "rappdirs",
     "rlang",
 ]
 
