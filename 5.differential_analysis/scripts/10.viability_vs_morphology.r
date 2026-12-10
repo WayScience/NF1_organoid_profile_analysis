@@ -7,23 +7,9 @@ for (pkg in packages) {
     )
 }
 
-find_git_root <- function() {
-    cwd <- getwd()
-    if (dir.exists(file.path(cwd, ".git"))) {
-        return(cwd)
-    }
-    current_path <- cwd
-    while (dirname(current_path) != current_path) {
-        parent_path <- dirname(current_path)
-        if (dir.exists(file.path(parent_path, ".git"))) {
-            return(parent_path)
-        }
-        current_path <- parent_path
-    }
-    stop("No Git root directory found.")
-}
+# get the git root using git rev-parse --show-toplevel
+git_root <- system("git rev-parse --show-toplevel", intern = TRUE)
 
-git_root <- find_git_root()
 source(file.path(git_root, "utils", "r_plot_themes.r"))
 source(file.path(git_root, "utils", "r_plot_funcs.r"))
 
