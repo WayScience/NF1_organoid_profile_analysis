@@ -67,7 +67,7 @@ label_models <- function(df) {
 }
 # each one-vs-DMSO model scored on all patients' test cells pooled
 models_df <- read_parquet(performance_path) %>%
-    filter(Metadata_Biology_PatientTumor == "pooled", !is.na(average_precision)) %>%
+    filter(Metadata_Biology_PatientTumor == "pooled", !is.na(p_predicted)) %>%
     keep_profile_sets() %>%
     label_models()
 
@@ -86,8 +86,8 @@ shuffled_models_df <- shuffled_df %>%
     filter(Metadata_model_type == "one_vs_dmso") %>%
     label_models() %>%
     group_by(profile_label, model_group, scope_label, Metadata_model) %>%
-    summarise(across(all_of(names(score_labels)), mean), .groups = "drop_last") %>%
-    summarise(across(all_of(names(score_labels)), median), .groups = "drop")
+    summarise(across(all_of(names(model_score_labels)), mean), .groups = "drop_last") %>%
+    summarise(across(all_of(names(model_score_labels)), median), .groups = "drop")
 shuffled_note <- "Dashed: same models trained on shuffled features (mean of 5 shuffles)"
 
 count(models_df, profile_label, model_group, scope_label)
@@ -209,18 +209,18 @@ plot_model_comparison <- function(metric, no_skill, y_label, title, shuffled = N
     )
 }
 
-model_plots <- lapply(setNames(nm = names(score_labels)), function(metric) {
+model_plots <- lapply(setNames(nm = names(model_score_labels)), function(metric) {
     plot_model_comparison(
         metric, paste0(metric, "_no_skill"),
-        paste0("Test ", score_labels[[metric]], ", trained class vs. DMSO"),
-        "One-vs-DMSO models: trained class vs. DMSO", shuffled_models_df
+        paste0("Test ", model_score_labels[[metric]], ", trained class"),
+        paste0("One-vs-DMSO models on their own class. ", model_score_notes[[metric]]), shuffled_models_df
     )
 })
-model_specificity_plots <- lapply(setNames(nm = names(score_labels)), function(metric) {
+model_specificity_plots <- lapply(setNames(nm = names(model_score_labels)), function(metric) {
     plot_model_comparison(
-        paste0("mean_", metric, "_trained_vs_other"), paste0("mean_", metric, "_no_skill_trained_vs_other"),
-        paste0("Mean test ", score_labels[[metric]], ", trained class vs. other targets"),
-        "One-vs-DMSO models: trained class vs. treatments with another target"
+        paste0("mean_", metric, "_other"), paste0("mean_", metric, "_no_skill_other"),
+        paste0("Mean test ", model_score_labels[[metric]], ",\ntreatments with another target"),
+        "One-vs-DMSO models on treatments with another target (lower = more specific)"
     )
 })
 model_plots
@@ -229,7 +229,7 @@ model_specificity_plots
 options(repr.plot.width = 13, repr.plot.height = 12)
 
 plot_model_heatmap <- function(task, metric) {
-    metric_label <- score_labels[[metric]]
+    metric_label <- model_score_labels[[metric]]
     plot_df <- models_df %>%
         filter(Metadata_task == task, Metadata_model_scope == "all_patients") %>%
         mutate(
@@ -253,16 +253,16 @@ plot_model_heatmap <- function(task, metric) {
         + scale_colour_identity()
         + labs(
             x = NULL, y = NULL,
-            title = paste0(one_vs_dmso_task_labels[[task]], ": test ", metric_label, " vs. DMSO"),
-            subtitle = no_skill_note
+            title = paste0(one_vs_dmso_task_labels[[task]], ": test ", metric_label),
+            subtitle = paste0(model_score_notes[[metric]], "\n", model_no_skill_notes[[metric]])
         )
         + theme_manuscript(base_size = base_size, x_text = "angled")
         + theme(panel.grid = element_blank(), plot.subtitle = element_text(size = base_size * 0.8))
     )
 }
 
-target_heatmaps <- lapply(setNames(nm = names(score_labels)), plot_model_heatmap, task = "target")
-treatment_heatmaps <- lapply(setNames(nm = names(score_labels)), plot_model_heatmap, task = "treatment")
+target_heatmaps <- lapply(setNames(nm = names(model_score_labels)), plot_model_heatmap, task = "target")
+treatment_heatmaps <- lapply(setNames(nm = names(model_score_labels)), plot_model_heatmap, task = "treatment")
 target_heatmaps
 treatment_heatmaps
 
@@ -292,10 +292,12 @@ unit_scores_df <- bind_rows(
             group = as.character(model_group),
             unit = Metadata_model,
             profile_label = as.character(profile_label),
-            average_precision, f1
+            p_predicted, mean_probability
         )
 ) %>%
-    tidyr::pivot_longer(all_of(names(score_labels)), names_to = "metric", values_to = "value")
+    # each panel has its own scores: PR AUC / F1, or the one-vs-DMSO scores
+    tidyr::pivot_longer(all_of(names(all_score_labels)), names_to = "metric", values_to = "value") %>%
+    filter(!is.na(value))
 
 # pair every 3D set's score with the 2D (max projection) score for the same
 # unit; the other 2D projections are not 3D sets, so they are left out here
@@ -356,7 +358,7 @@ plot_paired_2d_3d <- function(score_name) (
     + facet_wrap(~panel)
     + labs(
         x = paste0(two_d_label, " (2D)"), y = "3D profile set",
-        title = paste0("Paired test ", score_labels[[score_name]], ": 3D vs. 2D")
+        title = paste0("Paired test ", all_score_labels[[score_name]], ": 3D vs. 2D")
     )
     + guides(
         colour = guide_legend(ncol = 3),
@@ -368,7 +370,10 @@ plot_paired_2d_3d <- function(score_name) (
         strip.text = element_text(face = "bold")
     )
 )
-paired_2d_3d_plots <- lapply(names(score_labels), plot_paired_2d_3d)
+# a score with no matched units yet (a profile set not rescored) has no page
+paired_2d_3d_plots <- lapply(
+    intersect(names(all_score_labels), unique(paired_2d_3d_df$metric)), plot_paired_2d_3d
+)
 paired_2d_3d_plots
 
 save_plots_pdf(
@@ -377,24 +382,24 @@ save_plots_pdf(
         target_heatmaps, treatment_heatmaps, paired_2d_3d_plots
     )), add_provenance, size = 11),
     output_pdf_path,
-    width = rep(c(14, 18, 18, 13, 13, 14), each = 2),
-    height = rep(c(9, 12, 12, 9, 14, 10.5), each = 2)
+    width = c(rep(c(14, 18, 18, 13, 13), each = 2), rep(14, length(paired_2d_3d_plots))),
+    height = c(rep(c(9, 12, 12, 9, 14), each = 2), rep(10.5, length(paired_2d_3d_plots)))
 )
 
 tag_theme <- theme(plot.tag = element_text(face = "bold", size = base_size * 1.6))
-# one page per score: PR AUC, then F1
-summary_figures <- lapply(names(score_labels), function(metric) wrap_plots(
+# two pages: PR AUC with P(predicted as class), then F1 with mean P(class)
+summary_figures <- Map(function(metric, model_metric) wrap_plots(
     wrap_elements(wrap_plots(
-        binary_plots[[metric]] + labs(tag = "A"), target_heatmaps[[metric]] + labs(tag = "B"),
+        binary_plots[[metric]] + labs(tag = "A"), target_heatmaps[[model_metric]] + labs(tag = "B"),
         nrow = 1
     ) & tag_theme),
     wrap_elements(wrap_plots(
-        model_plots[[metric]] + labs(tag = "C"), treatment_heatmaps[[metric]] + labs(tag = "D"),
+        model_plots[[model_metric]] + labs(tag = "C"), treatment_heatmaps[[model_metric]] + labs(tag = "D"),
         nrow = 1, widths = c(1.4, 1)
     ) & tag_theme),
     ncol = 1, heights = c(1, 1.4)
 ) + plot_annotation(
     title = provenance_label(),
     theme = theme(plot.title = element_text(size = base_size * 1.2, face = "bold"))
-))
-save_plots_pdf(summary_figures, summary_figure_path, width = 28, height = 23)
+), names(score_labels), names(model_score_labels))
+save_plots_pdf(unname(summary_figures), summary_figure_path, width = 28, height = 23)

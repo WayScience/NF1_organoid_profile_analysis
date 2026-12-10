@@ -73,14 +73,17 @@ panel_binary_heatmap <- plot_binary_inference_heatmap(
 )
 
 panel_cross_test <- plot_cross_test_heatmap(
-    read_parquet(cross_test_path), "target", "all_patients", base_size = base_size,
-    title = "Target vs. DMSO models tested on every treatment"
-) + labs(subtitle = no_skill_note) + theme(strip.text = element_text(size = base_size * 0.7, face = "bold"))
+    read_parquet(cross_test_path), "target", "all_patients", "p_predicted", base_size = base_size,
+    title = "Target models together: share of each treatment called each target"
+) + labs(subtitle = paste0(
+    "Called: the target whose model gives the highest probability (DMSO if none reaches 0.5)\n",
+    model_no_skill_notes[["p_predicted"]]
+)) + theme(strip.text = element_text(size = base_size * 0.7, face = "bold"))
 
 panel_patient_targets <- plot_patient_model_heatmap(
-    read_parquet(performance_path), "target", "per_patient", base_size = base_size,
-    title = "Target vs. DMSO, one model per patient"
-)
+    read_parquet(performance_path), "target", "per_patient", "p_predicted", base_size = base_size,
+    title = "Target models, one set per patient"
+) + labs(subtitle = paste0("Share of a target's cells called that target\n", model_no_skill_notes[["p_predicted"]]))
 
 width <- 32
 height <- if (is.null(panel_crops)) 28 else 45

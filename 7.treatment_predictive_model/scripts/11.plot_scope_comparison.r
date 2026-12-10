@@ -43,8 +43,8 @@ base_size <- 18
 task_labels <- c(
     cytotoxic = "Cytotoxic vs. DMSO",
     meki = "MEKi vs. DMSO",
-    treatment = "Treatment + dose vs. DMSO (mean over models)",
-    target = "Target vs. DMSO (mean over models)"
+    treatment = "Treatment + dose models (mean over models)",
+    target = "Target models (mean over models)"
 )
 
 metrics_df <- read_parquet(metrics_path) %>%
@@ -68,16 +68,21 @@ tuning_vs_test_df <- read_parquet(tuning_vs_test_path) %>%
 patient_test_df <- metrics_df %>%
     filter(Metadata_split == "test", Metadata_Biology_PatientTumor != "pooled")
 
-# the two scopes score the same cells, so they share one no-skill level
+# rows with a score: each score belongs to the cytotoxic / MEKi models or to
+# the one-vs-DMSO models
+scored_rows <- function(df, metric) filter(df, !is.na(.data[[metric]]))
+
+# the two scopes score the same cells, so they share one no-skill level (for
+# P(predicted as class) the level differs slightly between scopes; the median is drawn)
 no_skill_medians <- function(metric) {
-    patient_test_df %>%
+    scored_rows(patient_test_df, metric) %>%
         group_by(task_label) %>%
         summarise(no_skill = median(.data[[paste0(metric, "_no_skill")]]), .groups = "drop")
 }
 
-paired_plots <- lapply(names(score_labels), function(metric) {
+paired_plots <- lapply(names(all_score_labels), function(metric) {
     (
-        ggplot(patient_test_df, aes(x = scope_label, y = .data[[metric]]))
+        ggplot(scored_rows(patient_test_df, metric), aes(x = scope_label, y = .data[[metric]]))
         + geom_hline(data = no_skill_medians(metric), aes(yintercept = no_skill), linetype = "dashed")
         + geom_line(aes(group = Metadata_Biology_PatientTumor), colour = "grey60")
         + geom_point(size = 3)
@@ -93,7 +98,7 @@ paired_plots <- lapply(names(score_labels), function(metric) {
         + scale_y_continuous(expand = expansion(mult = c(0.05, 0.3)))
         + labs(
             x = NULL,
-            y = paste("Test", score_labels[[metric]]),
+            y = paste("Test", all_score_labels[[metric]]),
             title = "Same test cells, one line per patient (dashed = no skill, median over patients)"
         )
         + theme_manuscript(base_size = base_size)
@@ -101,10 +106,10 @@ paired_plots <- lapply(names(score_labels), function(metric) {
 })
 paired_plots
 
-pooled_plots <- lapply(names(score_labels), function(metric) {
+pooled_plots <- lapply(names(all_score_labels), function(metric) {
     (
         ggplot(
-            metrics_df %>% filter(Metadata_Biology_PatientTumor == "pooled"),
+            metrics_df %>% filter(Metadata_Biology_PatientTumor == "pooled") %>% scored_rows(metric),
             aes(x = scope_label, y = .data[[metric]], fill = Metadata_split)
         )
         + geom_col(position = position_dodge(width = 0.8, preserve = "single"), width = 0.75)
@@ -120,7 +125,7 @@ pooled_plots <- lapply(names(score_labels), function(metric) {
         + scale_y_continuous(limits = c(0, 1.08))
         + labs(
             x = NULL,
-            y = score_labels[[metric]],
+            y = all_score_labels[[metric]],
             fill = NULL,
             title = "All patients' cells pooled"
         )
@@ -150,6 +155,6 @@ tuning_plot
 save_plots_pdf(
     lapply(c(paired_plots, pooled_plots, list(tuning_plot)), add_provenance, profile_set = PROFILE_SET),
     output_pdf_path,
-    width = c(20, 20, 20, 20, 12),
-    height = c(8, 8, 8, 8, 12)
+    width = c(rep(14, 8), 12),
+    height = c(rep(8, 8), 12)
 )

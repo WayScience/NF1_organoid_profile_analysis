@@ -10,7 +10,10 @@
 # - **`N_SHUFFLES` shuffles per model**, each with its own seed.
 # - **Test cells are the real model's test cells, not shuffled.** Real models are scored again here with the same code, and checked against the scores saved by `7` and `10`.
 #
-# Models covered: the cytotoxic and MEKi models (`1` per patient, `9` all patients) and the one-vs-DMSO models of every treatment and target in both scopes (`6`). One-vs-DMSO models are scored here on their own task (trained class vs. DMSO).
+# Models covered: the cytotoxic and MEKi models (`1` per patient, `9` all patients) and the one-vs-DMSO models of every treatment and target in both scopes (`6`).
+#
+# - Cytotoxic and MEKi models: PR AUC, F1 and balanced accuracy, treated vs. DMSO.
+# - One-vs-DMSO models: scored as a group on their own class, as in `7`: `p_predicted` and `mean_probability`. Each model scores every test cell of its patients, and the models of a task and scope that share a shuffle number call each cell together, so a shuffled score is that of a group of models that all learned nothing.
 #
 # Shuffled models are not saved: they are deterministic and quick to refit. Scores are plotted in `20.plot_shuffled_models.ipynb`.
 
@@ -27,14 +30,18 @@ from notebook_init_utils import init_notebook
 from tqdm import tqdm
 from tqdm.notebook import tqdm as tqdm_notebook
 from treatment_model_utils import (
+    CALLED_COL,
     MIN_TEST_CELLS,
+    MODEL_SCORE_COLS,
     SCORE_COLS,
     binary_scores,
+    ensemble_calls,
     get_profile_set,
     is_cached,
     list_one_vs_dmso_models,
     load_model,
     load_profiles,
+    model_performance,
     profile_set_paths,
     shuffled_model_probabilities,
 )
@@ -66,6 +73,13 @@ shuffled_metrics_path = model_results_dir / "shuffled_model_metrics.parquet"
 
 PATIENT_COL = "Metadata_Biology_PatientTumor"
 TREATMENT_COL = "Metadata_Experiment_Treatment"
+# the columns that define a one-vs-DMSO model's classes
+CLASS_COLS = [
+    PATIENT_COL,
+    TREATMENT_COL,
+    "Metadata_Experiment_Dose",
+    "Metadata_Experiment_Target",
+]
 N_SHUFFLES = 5
 SEED = 0
 
@@ -95,7 +109,9 @@ model_paths = [
 ]
 use_cached = is_cached(
     [shuffled_metrics_path], inputs=[split_idx_file_path, *model_paths]
-) and set(SCORE_COLS) <= set(pq.read_schema(shuffled_metrics_path).names)
+) and {*SCORE_COLS, *MODEL_SCORE_COLS} <= set(
+    pq.read_schema(shuffled_metrics_path).names
+)
 if use_cached:
     print("Using cached scores (set TREATMENT_MODEL_FORCE_RERUN=1 to recompute)")
 else:
@@ -162,16 +178,15 @@ def list_models() -> list[dict]:
 
 
 # ## Refit every model on shuffled features and score the test cells
-# `Metadata_shuffle` is -1 for the real model and 0 to `N_SHUFFLES - 1` for the shuffled ones.
+# `Metadata_shuffle` is -1 for the real model and 0 to `N_SHUFFLES - 1` for the shuffled ones. A cytotoxic or MEKi model scores its own test cells; a one-vs-DMSO model scores every test cell of the patients it was trained on, as in `7`.
 
 # In[ ]:
 
 
-def score_model(spec: dict) -> dict:
-    """Test-cell probabilities of a real model and of its shuffled versions."""
+def model_probabilities(spec: dict, test_df: pd.DataFrame) -> np.ndarray:
+    """P(treated) of test cells, shape (1 + N_SHUFFLES, cells), real model first."""
     mlp = load_model(spec["path"])["model"].named_steps["mlp"]
     fit_df, y_fit = spec["cells"](split_dfs["train"])
-    test_df, y_test = spec["cells"](split_dfs["test"])
     X_test = X["test"][test_df.index]
     shuffled_probs = shuffled_model_probabilities(
         mlp,
@@ -181,17 +196,29 @@ def score_model(spec: dict) -> dict:
         n_shuffles=N_SHUFFLES,
         seed=SEED,
     )
+    return np.concatenate([mlp.predict_proba(X_test)[None], shuffled_probs])[..., 1]
+
+
+def score_model(spec: dict) -> dict:
+    """A model's test cells and their probabilities, real and shuffled."""
+    if spec["key"][0] == "binary":
+        test_df, y_test = spec["cells"](split_dfs["test"])
+        return {
+            "patient": test_df[PATIENT_COL].to_numpy(),
+            "y_true": y_test,
+            "probs": model_probabilities(spec, test_df),
+        }
+    # one-vs-DMSO: every test cell of the patients the model was trained on
+    trained_patients = spec["cells"](split_dfs["train"])[0][PATIENT_COL].unique()
+    test_df = split_dfs["test"]
+    test_df = test_df[test_df[PATIENT_COL].isin(trained_patients)]
     return {
-        "patient": test_df[PATIENT_COL].to_numpy(),
-        "y_true": y_test,
-        # P(treated), (1 + N_SHUFFLES, cells), real model first
-        "probs": np.concatenate([mlp.predict_proba(X_test)[None], shuffled_probs])[
-            ..., 1
-        ],
+        "cells": test_df[CLASS_COLS].assign(cell_idx=test_df.index),
+        "probs": model_probabilities(spec, test_df),
     }
 
 
-def metric_rows(scored: list[dict]) -> list[dict]:
+def binary_metric_rows(scored: list[dict]) -> list[dict]:
     """Scores per patient and pooled, for the real model and every shuffle.
 
     ``scored`` holds one entry per model of the task and scope (one per
@@ -212,6 +239,38 @@ def metric_rows(scored: list[dict]) -> list[dict]:
         for i in range(1 + N_SHUFFLES)
         for name, mask in groups.items()
     ]
+
+
+def one_vs_dmso_metrics(scored_models: dict) -> pd.DataFrame:
+    """Group scores of every one-vs-DMSO model, real and per shuffle.
+
+    The models of a task and scope with the same shuffle number call each
+    cell together (``ensemble_calls``), as the real models do in 7.
+    """
+    parts = [
+        result["cells"].assign(
+            Metadata_task=task,
+            Metadata_model=label,
+            Metadata_model_scope=scope,
+            Metadata_shuffle=i - 1,
+            probability=result["probs"][i],
+        )
+        for (model_type, task, label, scope), results in scored_models.items()
+        if model_type == "one_vs_dmso"
+        for result in results
+        for i in range(1 + N_SHUFFLES)
+    ]
+    predictions = pd.concat(parts, ignore_index=True)
+    predictions[CALLED_COL] = ensemble_calls(
+        predictions, group_cols=("Metadata_shuffle",)
+    )
+    performance = model_performance(
+        predictions, min_cells=MIN_TEST_CELLS, group_cols=("Metadata_shuffle",)
+    )
+    return performance.assign(
+        Metadata_model_type="one_vs_dmso",
+        n_cells=performance["n_test_treated"] + performance["n_test_dmso"],
+    )
 
 
 # In[ ]:
@@ -239,8 +298,14 @@ else:
 
     metrics_df = pd.concat(
         [
-            pd.DataFrame(metric_rows(scored)).assign(**dict(zip(KEY_COLS, key)))
-            for key, scored in scored_models.items()
+            *(
+                pd.DataFrame(binary_metric_rows(scored)).assign(
+                    **dict(zip(KEY_COLS, key))
+                )
+                for key, scored in scored_models.items()
+                if key[0] == "binary"
+            ),
+            one_vs_dmso_metrics(scored_models),
         ],
         ignore_index=True,
     ).assign(Metadata_split="test", Metadata_profile_set=PROFILE_SET)
@@ -266,21 +331,29 @@ scope_df = scope_df.assign(Metadata_model=scope_df["Metadata_task"])
 one_vs_dmso_df = pd.read_parquet(performance_path.resolve(strict=True)).assign(
     Metadata_model_type="one_vs_dmso"
 )
-saved_df = pd.concat([scope_df, one_vs_dmso_df], ignore_index=True).dropna(
-    subset=["average_precision"]
-)
-check_df = saved_df.merge(
-    real_df,
-    on=[*KEY_COLS, PATIENT_COL],
-    suffixes=("_saved", ""),
-    validate="one_to_one",
-)
-if len(check_df) != len(saved_df):
-    raise ValueError(f"Only {len(check_df)} of {len(saved_df)} saved scores matched")
-for metric in SCORE_COLS:
-    if not np.allclose(check_df[metric], check_df[f"{metric}_saved"], atol=1e-3):
-        raise ValueError(f"Real models' {metric} differs from the saved scores")
-print(f"{len(check_df)} real scores match the saved ones")
+n_checked = 0
+for saved_df, score_cols in (
+    (scope_df, SCORE_COLS),
+    (one_vs_dmso_df, MODEL_SCORE_COLS),
+):
+    saved_df = saved_df.dropna(subset=[score_cols[0]])
+    check_df = saved_df[[*KEY_COLS, PATIENT_COL, *score_cols]].merge(
+        real_df[[*KEY_COLS, PATIENT_COL, *score_cols]],
+        on=[*KEY_COLS, PATIENT_COL],
+        suffixes=("_saved", ""),
+        validate="one_to_one",
+    )
+    if len(check_df) != len(saved_df):
+        raise ValueError(
+            f"Only {len(check_df)} of {len(saved_df)} saved scores matched"
+        )
+    for metric in score_cols:
+        if not np.allclose(
+            check_df[metric], check_df[f"{metric}_saved"], atol=1e-3, equal_nan=True
+        ):
+            raise ValueError(f"Real models' {metric} differs from the saved scores")
+    n_checked += len(check_df)
+print(f"{n_checked} real scores match the saved ones")
 
 if not use_cached:
     metrics_df.to_parquet(shuffled_metrics_path, index=False)
@@ -296,4 +369,4 @@ metrics_df[metrics_df[PATIENT_COL] == "pooled"].groupby(
         "Metadata_model_scope",
         "Metadata_features",
     ]
-)[list(SCORE_COLS)].agg(["mean", "std"]).round(3)
+)[[*SCORE_COLS, *MODEL_SCORE_COLS]].agg(["mean", "std"]).round(3)

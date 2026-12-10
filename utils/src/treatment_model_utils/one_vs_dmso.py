@@ -14,6 +14,21 @@ patients instead of treatments.
 
 A target with a single drug and dose has the same training cells as that
 treatment's model, so the two share one model file.
+
+Scores. Each model is binary, but the models of one task and scope are scored
+together, as one multiclass classifier, and by its own probability:
+
+- ``p_predicted``: the share of a group of cells that the task's models call
+  the model's class. A cell is called the class whose model gives it the
+  highest probability, or DMSO if no model reaches ``THRESHOLD``. Each cell is
+  called by the models that scored it: the all-patient models, or its own
+  patient's models. The models are calibrated separately, and a drug's two
+  doses compete with each other. No-skill level: the share of every cell the
+  model scored (all treatments and DMSO, same patients) that is called the
+  model's class, i.e. a random call at the same rate.
+- ``mean_probability``: the model's own mean probability of its class on the
+  group of cells. No-skill level: its mean probability on DMSO cells of the
+  same patients.
 """
 
 import pathlib
@@ -24,6 +39,7 @@ import numpy as np
 import pandas as pd
 
 from .profile_sets import PATIENT_COL
+from .scoring import THRESHOLD
 
 TREATMENT_COL = "Metadata_Experiment_Treatment"
 DOSE_COL = "Metadata_Experiment_Dose"
@@ -35,6 +51,12 @@ PER_PATIENT = "per_patient"
 # cells each class needs for a model to be trained / for a score to be reported
 MIN_TRAIN_CELLS = 10
 MIN_TEST_CELLS = 5
+MODEL_COLS = ["Metadata_task", "Metadata_model", "Metadata_model_scope"]
+# the reported scores of one-vs-DMSO models, and their no-skill levels
+MODEL_SCORES = ("mean_probability", "p_predicted")
+MODEL_SCORE_COLS = (*MODEL_SCORES, *(f"{score}_no_skill" for score in MODEL_SCORES))
+# the class each cell is called by its task's models (or DMSO)
+CALLED_COL = "Metadata_called"
 
 
 def treatment_dose(df: pd.DataFrame) -> pd.Series:
@@ -127,3 +149,102 @@ def list_one_vs_dmso_models(
                     )
                 models.append(model)
     return models
+
+
+def ensemble_calls(
+    predictions: pd.DataFrame, group_cols: tuple[str, ...] = ()
+) -> pd.Series:
+    """The class each cell is called by the models of its task and scope.
+
+    ``predictions`` has one row per model and cell (columns ``MODEL_COLS``,
+    ``cell_idx`` and ``probability``). A cell is called the label of the model
+    with the highest probability, or ``CONTROL`` if no model reaches
+    ``THRESHOLD``. ``group_cols`` are extra columns that separate sets of
+    models, e.g. a shuffle number. Returns the call of each row, aligned with
+    ``predictions``.
+    """
+    keys = [*group_cols, "Metadata_task", "Metadata_model_scope", "cell_idx"]
+    probability = predictions["probability"].to_numpy()
+    # sort so that each cell's most probable model comes first; ties (e.g.
+    # several models at 1.0) go to the first label, whatever the row order
+    order = np.lexsort(
+        [
+            predictions["Metadata_model"].to_numpy(),
+            -probability,
+            *(predictions[col].to_numpy() for col in reversed(keys)),
+        ]
+    )
+    best = predictions.iloc[order].drop_duplicates(keys)
+    calls = best[keys].assign(
+        **{
+            CALLED_COL: best["Metadata_model"]
+            .where(best["probability"] >= THRESHOLD, CONTROL)
+            .to_numpy()
+        }
+    )
+    merged = predictions[keys].merge(calls, on=keys, how="left", validate="many_to_one")
+    return pd.Series(merged[CALLED_COL].to_numpy(), index=predictions.index)
+
+
+def model_scores(
+    positive: pd.DataFrame,
+    control: pd.DataFrame,
+    scored: pd.DataFrame,
+    label: str,
+    min_cells: int = 1,
+) -> dict[str, float]:
+    """Scores of one model on one group of cells, keys ``MODEL_SCORE_COLS``.
+
+    Parameters
+    ----------
+    positive : pandas.DataFrame
+        The scored group's cells (columns ``probability`` and ``CALLED_COL``).
+    control : pandas.DataFrame
+        DMSO cells of the same patients, for the no-skill mean probability.
+    scored : pandas.DataFrame
+        Every cell the model scored in the same patients, for the no-skill
+        share of calls.
+    label : str
+        The model's class.
+    min_cells : int
+        Every score is NaN if ``positive`` or ``control`` has fewer cells.
+    """
+    if min(len(positive), len(control)) < max(min_cells, 1):
+        return dict.fromkeys(MODEL_SCORE_COLS, np.nan)
+    return {
+        "mean_probability": positive["probability"].mean(),
+        "p_predicted": (positive[CALLED_COL] == label).mean(),
+        "mean_probability_no_skill": control["probability"].mean(),
+        "p_predicted_no_skill": (scored[CALLED_COL] == label).mean(),
+    }
+
+
+def model_performance(
+    predictions: pd.DataFrame, min_cells: int = 1, group_cols: tuple[str, ...] = ()
+) -> pd.DataFrame:
+    """Each model's scores on its own class, per patient and patients pooled.
+
+    ``predictions`` has one row per model and cell, with ``CALLED_COL`` from
+    ``ensemble_calls``. Only patients with cells of both the model's class
+    and DMSO are scored. ``group_cols`` are extra key columns (e.g. a shuffle
+    number), kept in the result.
+    """
+    rows = []
+    for keys, preds in predictions.groupby([*group_cols, *MODEL_COLS]):
+        key_values = dict(zip([*group_cols, *MODEL_COLS], keys))
+        task, label = key_values["Metadata_task"], key_values["Metadata_model"]
+        for patient, group in [("pooled", preds), *preds.groupby(PATIENT_COL)]:
+            cells, y_true = one_vs_dmso_cells(group, task, label)
+            scored = group[group[PATIENT_COL].isin(cells[PATIENT_COL])]
+            rows.append(
+                {
+                    **key_values,
+                    PATIENT_COL: patient,
+                    "n_test_treated": int(y_true.sum()),
+                    "n_test_dmso": int((y_true == 0).sum()),
+                    **model_scores(
+                        cells[y_true == 1], cells[y_true == 0], scored, label, min_cells
+                    ),
+                }
+            )
+    return pd.DataFrame(rows)

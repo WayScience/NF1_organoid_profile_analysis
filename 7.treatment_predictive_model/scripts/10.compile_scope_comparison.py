@@ -9,11 +9,14 @@
 # | `cytotoxic`, `meki` (control models) | `1.train_binary_mlp_control` | `9.train_scope_comparison_models` |
 # | `treatment`, `target` (one-vs-DMSO models) | `6.train_one_vs_dmso_models` | `6.train_one_vs_dmso_models` |
 #
-# Both scopes use the same split. Each model is scored **per patient** on that patient's cells (an all-patient model is scored on one patient's cells at a time) and on all patients' cells pooled. Scores are PR AUC (`average_precision`), F1 of the treated class at a probability of 0.5, and balanced accuracy, always treated vs. DMSO. The no-skill levels of PR AUC and F1 are saved with them (`*_no_skill`).
+# Both scopes use the same split. Each model is scored **per patient** on that patient's cells (an all-patient model is scored on one patient's cells at a time) and on all patients' cells pooled. The no-skill level of each score is saved with it (`*_no_skill`).
 #
-# The `treatment` and `target` tasks have many models each (one per treatment + dose, one per target), so their score is the **mean over models**. Only model and patient pairs that have both scopes are used, so the two scopes are always compared on the same models and the same test cells.
+# - **Cytotoxic and MEKi models**: PR AUC (`average_precision`), F1 of the treated class at a probability of 0.5, and balanced accuracy, treated vs. DMSO.
+# - **`treatment` and `target` models**: these are many binary models (one per treatment + dose, one per target), scored as a group as in `7.evaluate_one_vs_dmso_models.ipynb`: `p_predicted`, the share of a class's cells that the task's models together call that class, and `mean_probability`, the model's own mean probability of its class. The task's score is the **mean over models**. A cell is called by the models of its own scope, so each scope is scored as its own multiclass classifier.
 #
-# The scopes are compared per task with a paired Wilcoxon signed-rank test across patients, once on the test PR AUC and once on the test F1. Results are plotted in `11.plot_scope_comparison.ipynb`.
+# Only model and patient pairs that have both scopes are used, so the two scopes are always compared on the same models and the same test cells.
+#
+# The scopes are compared per task and score with a paired Wilcoxon signed-rank test across patients. Results are plotted in `11.plot_scope_comparison.ipynb`.
 
 # In[ ]:
 
@@ -26,12 +29,17 @@ from notebook_init_utils import init_notebook
 from scipy import stats
 from sklearn.metrics import roc_auc_score
 from treatment_model_utils import (
+    CALLED_COL,
     CONTROL,
     MIN_TEST_CELLS,
+    MODEL_SCORE_COLS,
+    MODEL_SCORES,
     SCORE_COLS,
     SCORES,
     binary_scores,
+    ensemble_calls,
     get_profile_set,
+    model_performance,
     positive_class,
     profile_set_paths,
 )
@@ -62,10 +70,15 @@ tuning_vs_test_path = model_results_dir / "scope_comparison_tuning_vs_test.parqu
 PATIENT_COL = "Metadata_Biology_PatientTumor"
 TREATMENT_COL = "Metadata_Experiment_Treatment"
 MODEL_COLS = ["Metadata_model_type", "Metadata_task", "Metadata_model"]
+# the scores of each kind of model: (reported scores, every score column)
+SCORES_BY_TYPE = {
+    "binary": (SCORES, SCORE_COLS),
+    "one_vs_dmso": (MODEL_SCORES, MODEL_SCORE_COLS),
+}
 
 
 # ## Load every model's predictions in one table
-# One-vs-DMSO models are scored here on their own task only (trained class vs. DMSO); their scores on other treatments are in `7.evaluate_one_vs_dmso_models.ipynb`.
+# One-vs-DMSO models are scored here on their own class only; their scores on other treatments are in `7.evaluate_one_vs_dmso_models.ipynb`. The table below holds their trained-class and DMSO cells (for the ROC AUC of the tuning check); their group scores need every cell they scored, and are computed from the full predictions further down.
 
 # In[ ]:
 
@@ -82,6 +95,9 @@ control_df = control_df.assign(
 )
 
 one_vs_dmso_df = pd.read_parquet(one_vs_dmso_predictions_path.resolve(strict=True))
+# each cell's call by the models of its task and scope, before any filtering
+one_vs_dmso_df[CALLED_COL] = ensemble_calls(one_vs_dmso_df)
+all_one_vs_dmso_df = one_vs_dmso_df
 label_parts = []
 for task, task_df in one_vs_dmso_df.groupby("Metadata_task"):
     is_control = task_df[TREATMENT_COL] == CONTROL
@@ -141,6 +157,7 @@ for count in ("size", "sum"):
 
 
 # ## Scores per model, then the mean over the models of a task
+# Cytotoxic and MEKi models get their treated-vs-DMSO scores; one-vs-DMSO models get only a ROC AUC here (for the tuning check), and their group scores from `model_performance`, on every cell of the kept model and patient pairs.
 
 # In[ ]:
 
@@ -170,27 +187,51 @@ for keys, group in predictions_df.groupby(group_cols):
         )
 model_metrics_df = pd.DataFrame(model_rows)
 
-task_cols = [col for col in group_cols if col != "Metadata_model"] + [PATIENT_COL]
-metrics_df = (
-    model_metrics_df.dropna(subset=list(SCORES))
-    .groupby(task_cols)
-    .agg(
-        n_models=("Metadata_model", "nunique"),
-        n_cells=("n_cells", "sum"),
-        **{col: (col, "mean") for col in SCORE_COLS},
-    )
-    .reset_index()
+# one-vs-DMSO models: group scores on every cell of the kept pairs
+pair_keys = ["Metadata_task", "Metadata_model", "Metadata_model_scope", PATIENT_COL]
+kept_pairs = predictions_df.loc[
+    predictions_df["Metadata_model_type"] == "one_vs_dmso", pair_keys
+].drop_duplicates()
+group_scores_df = model_performance(
+    all_one_vs_dmso_df.merge(kept_pairs, on=pair_keys),
+    min_cells=MIN_TEST_CELLS,
+)[[*pair_keys, *MODEL_SCORE_COLS]].assign(
+    Metadata_model_type="one_vs_dmso", Metadata_split="test"
 )
+is_one_vs_dmso = model_metrics_df["Metadata_model_type"] == "one_vs_dmso"
+model_metrics_df.loc[is_one_vs_dmso, list(SCORE_COLS)] = np.nan
+model_metrics_df = model_metrics_df.merge(
+    group_scores_df,
+    on=["Metadata_model_type", "Metadata_split", *pair_keys],
+    how="left",
+    validate="one_to_one",
+)
+
+task_cols = [col for col in group_cols if col != "Metadata_model"] + [PATIENT_COL]
+metrics_parts = []
+for model_type, (scores, score_cols) in SCORES_BY_TYPE.items():
+    type_df = model_metrics_df[model_metrics_df["Metadata_model_type"] == model_type]
+    metrics_parts.append(
+        type_df.dropna(subset=list(scores))
+        .groupby(task_cols)
+        .agg(
+            n_models=("Metadata_model", "nunique"),
+            n_cells=("n_cells", "sum"),
+            **{col: (col, "mean") for col in score_cols},
+        )
+        .reset_index()
+    )
+metrics_df = pd.concat(metrics_parts, ignore_index=True)
 metrics_df.to_parquet(metrics_path, index=False)
 metrics_df[metrics_df[PATIENT_COL] == "pooled"].pivot_table(
     index=["Metadata_model_type", "Metadata_task"],
     columns=["Metadata_split", "Metadata_model_scope"],
-    values=list(SCORES),
+    values=[*SCORES, *MODEL_SCORES],
 ).round(3)
 
 
 # ## Paired test across patients (test split)
-# Per task and score (`Metadata_metric`: PR AUC or F1), `per_patient - all_patients` for each patient, with a two-sided Wilcoxon signed-rank test. P-values are not corrected for testing two scores.
+# Per task and score (`Metadata_metric`: PR AUC and F1 for the cytotoxic and MEKi models, `p_predicted` and `mean_probability` for the one-vs-DMSO models), `per_patient - all_patients` for each patient, with a two-sided Wilcoxon signed-rank test. P-values are not corrected for testing two scores.
 
 # In[ ]:
 
@@ -202,7 +243,7 @@ patient_df = metrics_df[
 for (model_type, task), group in patient_df.groupby(
     ["Metadata_model_type", "Metadata_task"]
 ):
-    for metric in SCORES:
+    for metric in SCORES_BY_TYPE[model_type][0]:
         paired = group.pivot_table(
             index=PATIENT_COL, columns="Metadata_model_scope", values=metric
         ).dropna()

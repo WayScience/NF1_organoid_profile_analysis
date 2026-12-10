@@ -4,16 +4,16 @@
 # # Test every one-vs-DMSO model on every treatment
 # Each model of `6.train_one_vs_dmso_models.ipynb` was trained on one positive class (a drug at one dose, or a target) vs. DMSO. Here it scores the held-out test cells of **every** treatment and dose, including a drug's other dose, which it never saw in training.
 #
-# For each model and tested treatment:
+# Each model is binary, but the models of one task (`treatment` or `target`) are many binary models, not one classifier. They are therefore scored as a group, and by their own probability, instead of by a treated-vs-DMSO PR AUC:
 #
-# - **`average_precision_vs_dmso`** (PR AUC) and **`f1_vs_dmso`**: the tested treatment's cells (positive) vs. DMSO cells. How well the model, unchanged, separates *this* treatment from DMSO. High = it shares the phenotype the model learned. For the trained treatment this is the model's own test score.
-# - **`average_precision_vs_trained`** and **`f1_vs_trained`**: the trained class's cells (positive) vs. the tested treatment's cells. How specific the model is.
-# - `*_no_skill_*`: the level each score has without any skill. It depends on the fraction of positive cells, so it differs between tested treatments: a PR AUC at its no-skill level means that the model cannot tell the two groups apart. F1 uses a probability threshold of 0.5.
-# - `mean_probability` and `fraction_predicted_treated` (probability of at least 0.5).
+# - **`p_predicted`**: the models of a task and scope together call each test cell: the class of the model with the highest probability, or DMSO if no model reaches a probability of 0.5 (`Metadata_called`). `p_predicted` is the share of a group of cells called the model's class. For the trained class it is that class's recall; for another treatment it is how often that treatment is mistaken for the model's class. The models are calibrated separately, and a drug's two doses compete with each other for the same cells.
+# - **`mean_probability`**: the model's own mean probability of its class on a group of cells.
+# - `*_no_skill`: the level each score has without any skill. For `p_predicted`, the share of **every** cell the model scored (all treatments and DMSO, same patients) that is called the model's class, i.e. a random call at the same rate. For `mean_probability`, the model's mean probability on DMSO cells of the same patients.
+# - `fraction_predicted_treated`: the share of cells the model alone gives a probability of at least 0.5.
 #
-# **Same patients on both sides.** A model is tested only on patients it was trained on, and each score uses only patients that have both groups of cells, so drugs given to few patients are not compared with DMSO cells of other patients. A score needs 5 cells on both sides.
+# **Same patients on both sides.** A model is tested only on patients it was trained on. Each score uses only patients that have cells of both the scored treatment and DMSO, so drugs given to few patients are not compared with DMSO cells of other patients. A score needs 5 cells of the treatment and of DMSO.
 #
-# **Scopes.** All-patient models are scored per patient and on all patients' cells pooled. Per-patient models are scored on their own patient; their pooled score joins the predictions of all patients' models.
+# **Scopes.** All-patient models are scored per patient and on all patients' cells pooled. Per-patient models are scored on their own patient (each cell is called by its own patient's models); their pooled score joins the predictions of all patients' models.
 #
 # Test cells are random held-out cells from wells that are also in training, so a model's score on its **own** treatment can include well effects. Plotted in `8.plot_one_vs_dmso_models.ipynb`.
 
@@ -28,17 +28,19 @@ from notebook_init_utils import init_notebook
 from tqdm import tqdm
 from tqdm.notebook import tqdm as tqdm_notebook
 from treatment_model_utils import (
+    CALLED_COL,
     CONTROL,
     MIN_TEST_CELLS,
-    SCORES,
-    binary_scores,
+    MODEL_COLS,
+    MODEL_SCORE_COLS,
+    ensemble_calls,
     get_profile_set,
     is_cached,
     list_one_vs_dmso_models,
     load_model,
     load_profiles,
-    one_vs_dmso_cells,
-    positive_class,
+    model_performance,
+    model_scores,
     profile_set_paths,
     treatment_dose,
 )
@@ -67,9 +69,6 @@ PATIENT_COL = "Metadata_Biology_PatientTumor"
 TREATMENT_COL = "Metadata_Experiment_Treatment"
 DOSE_COL = "Metadata_Experiment_Dose"
 TARGET_COL = "Metadata_Experiment_Target"
-MODEL_COLS = ["Metadata_task", "Metadata_model", "Metadata_model_scope"]
-# each score and its no-skill level
-CROSS_TEST_SCORES = [*SCORES, *(f"{score}_no_skill" for score in SCORES)]
 
 
 # ## Score the test cells with every model
@@ -125,20 +124,6 @@ predictions_df.groupby(["Metadata_task", "Metadata_model_scope"])["Metadata_mode
 # In[ ]:
 
 
-def group_scores(
-    positive: pd.DataFrame, negative: pd.DataFrame, suffix: str
-) -> dict[str, float]:
-    """Scores of two groups of cells, using the patients that have both."""
-    shared = set(positive[PATIENT_COL]) & set(negative[PATIENT_COL])
-    pos, neg = (
-        group.loc[group[PATIENT_COL].isin(shared), "probability"].to_numpy()
-        for group in (positive, negative)
-    )
-    labels = np.r_[np.ones(len(pos)), np.zeros(len(neg))]
-    scores = binary_scores(labels, np.r_[pos, neg], min_cells=MIN_TEST_CELLS)
-    return {f"{score}_{suffix}": scores[score] for score in CROSS_TEST_SCORES}
-
-
 def relation_to_model(tested: pd.Series, task: str, label: str, target: str) -> str:
     """How a tested treatment relates to the class the model was trained on."""
     if tested[TREATMENT_COL] == CONTROL:
@@ -154,54 +139,44 @@ def relation_to_model(tested: pd.Series, task: str, label: str, target: str) -> 
 
 def cross_test_rows(preds: pd.DataFrame, task: str, label: str) -> list[dict]:
     """One row per tested treatment, for one model and one group of patients."""
-    is_control = preds[TREATMENT_COL] == CONTROL
-    control = preds[is_control]
-    trained = preds[(positive_class(preds, task) == label) & ~is_control]
+    control_patients = set(preds.loc[preds[TREATMENT_COL] == CONTROL, PATIENT_COL])
     rows = []
     for _, tested_df in preds.groupby("Metadata_tested"):
         tested = tested_df.iloc[0]
-        relation = relation_to_model(tested, task, label, targets.get(label))
+        # patients with cells of both the tested treatment and DMSO
+        in_shared = preds[PATIENT_COL].isin(
+            control_patients & set(tested_df[PATIENT_COL])
+        )
+        scored = preds[in_shared]
         rows.append(
             {
                 "Metadata_tested": tested["Metadata_tested"],
                 TREATMENT_COL: tested[TREATMENT_COL],
                 DOSE_COL: tested[DOSE_COL],
                 TARGET_COL: tested[TARGET_COL],
-                "Metadata_relation": relation,
+                "Metadata_relation": relation_to_model(
+                    tested, task, label, targets.get(label)
+                ),
                 "n_cells": len(tested_df),
                 "n_patients": tested_df[PATIENT_COL].nunique(),
-                "mean_probability": tested_df["probability"].mean(),
                 "fraction_predicted_treated": (tested_df["probability"] >= 0.5).mean(),
-                # a group of cells is not scored against itself (NaN)
-                **(
-                    {}
-                    if relation == "dmso"
-                    else group_scores(tested_df, control, "vs_dmso")
-                ),
-                **(
-                    {}
-                    if relation == "trained"
-                    else group_scores(trained, tested_df, "vs_trained")
+                **model_scores(
+                    scored[scored["Metadata_tested"] == tested["Metadata_tested"]],
+                    scored[scored[TREATMENT_COL] == CONTROL],
+                    scored,
+                    label,
+                    min_cells=MIN_TEST_CELLS,
                 ),
             }
         )
     return rows
 
 
-def performance_row(preds: pd.DataFrame, task: str, label: str) -> dict:
-    """The model's score on its own task: trained class vs. DMSO."""
-    cells, y_true = one_vs_dmso_cells(preds, task, label)
-    return {
-        "n_test_treated": int(y_true.sum()),
-        "n_test_dmso": int((y_true == 0).sum()),
-        **binary_scores(y_true, cells["probability"], min_cells=MIN_TEST_CELLS),
-    }
-
-
 predictions_df["Metadata_tested"] = treatment_dose(predictions_df)
+predictions_df[CALLED_COL] = ensemble_calls(predictions_df)
 targets = predictions_df.groupby("Metadata_tested")[TARGET_COL].first().to_dict()
 
-cross_test_rows_all, performance_rows = [], []
+cross_test_rows_all = []
 for keys, preds in progress_bar(
     predictions_df.groupby(MODEL_COLS), desc="Computing scores"
 ):
@@ -211,7 +186,6 @@ for keys, preds in progress_bar(
         cross_test_rows_all += [
             {**row_keys, **row} for row in cross_test_rows(group, task, label)
         ]
-        performance_rows.append({**row_keys, **performance_row(group, task, label)})
 
 cross_test_df = pd.DataFrame(cross_test_rows_all).assign(
     Metadata_profile_set=PROFILE_SET
@@ -220,19 +194,12 @@ cross_test_df.to_parquet(cross_test_path, index=False)
 
 
 # ## One row per model
-# The model's own scores, plus the means over unrelated treatments (a different target) of each score and its no-skill level: `mean_<score>_other_vs_dmso` (how much other treatments look like the trained class) and `mean_<score>_trained_vs_other` (how well the model separates the trained class from them).
+# The model's own scores on its trained class, plus the mean over unrelated treatments (a different target) of each score and its no-skill level (`mean_<score>_other`): how often, or how strongly, the model's class is predicted for treatments it should not recognize. Lower is more specific.
 
 # In[ ]:
 
 
-other_cols = {
-    f"{score}_{comparison}": f"mean_{score}_{name}"
-    for comparison, name in (
-        ("vs_dmso", "other_vs_dmso"),
-        ("vs_trained", "trained_vs_other"),
-    )
-    for score in CROSS_TEST_SCORES
-}
+other_cols = {col: f"mean_{col}_other" for col in MODEL_SCORE_COLS}
 other_df = (
     cross_test_df[cross_test_df["Metadata_relation"] == "other"]
     .groupby([*MODEL_COLS, PATIENT_COL])[list(other_cols)]
@@ -241,7 +208,7 @@ other_df = (
     .reset_index()
 )
 performance_df = (
-    pd.DataFrame(performance_rows)
+    model_performance(predictions_df, min_cells=MIN_TEST_CELLS)
     .merge(other_df, on=[*MODEL_COLS, PATIENT_COL], how="left", validate="one_to_one")
     .assign(Metadata_profile_set=PROFILE_SET)
 )
@@ -252,10 +219,10 @@ own_df = cross_test_df[
     (cross_test_df["Metadata_task"] == "treatment")
     & (cross_test_df["Metadata_relation"] == "trained")
 ].merge(performance_df, on=[*MODEL_COLS, PATIENT_COL], validate="one_to_one")
-for score in SCORES:
-    if not np.allclose(own_df[f"{score}_vs_dmso"], own_df[score], equal_nan=True):
+for score in MODEL_SCORE_COLS:
+    if not np.allclose(own_df[f"{score}_x"], own_df[f"{score}_y"], equal_nan=True):
         raise ValueError(f"Cross-test and performance tables disagree on {score}")
 
 performance_df[performance_df[PATIENT_COL] == "pooled"].groupby(
     ["Metadata_task", "Metadata_model_scope"]
-)[CROSS_TEST_SCORES].describe().round(2).T
+)[list(MODEL_SCORE_COLS)].describe().round(2).T

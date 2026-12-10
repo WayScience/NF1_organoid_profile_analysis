@@ -319,6 +319,24 @@ plot_confusion_matrix <- function(
 # no-skill level depends on the fraction of treated cells, so it is saved next
 # to each score (<score>_no_skill; utils/src/treatment_model_utils/scoring.py).
 score_labels <- c(average_precision = "PR AUC", f1 = "F1")
+# The treatment and target one-vs-DMSO models are many binary models, so they
+# are scored as a group and by their own probability instead
+# (7.evaluate_one_vs_dmso_models; utils/src/treatment_model_utils/one_vs_dmso.py):
+# p_predicted is the share of a class's cells that the task's models together
+# call that class; mean_probability is the model's mean probability of its class.
+model_score_labels <- c(p_predicted = "P(predicted as class)", mean_probability = "Mean P(class)")
+all_score_labels <- c(score_labels, model_score_labels)
+model_score_notes <- c(
+    p_predicted = paste(
+        "P(predicted as class): share of the cells that all models of the task together call",
+        "the model's class (highest probability, at least 0.5; otherwise DMSO)"
+    ),
+    mean_probability = "Mean P(class): the model's own mean probability of its class"
+)
+model_no_skill_notes <- c(
+    p_predicted = "Parentheses: no higher than a random call at the same rate",
+    mean_probability = "Parentheses: no higher than on DMSO cells"
+)
 no_skill_note <- "Parentheses: no better than the no-skill level"
 
 score_tile_label <- function(value, no_skill) {
@@ -332,8 +350,8 @@ score_tile_label <- function(value, no_skill) {
 }
 
 scale_fill_score <- function(name, ...) {
-    #' Sequential 0-1 fill shared by every score heatmap. Not diverging: PR AUC
-    #' and F1 have no fixed chance level to centre a diverging scale on.
+    #' Sequential 0-1 fill shared by every score heatmap. Not diverging: no
+    #' score has a fixed chance level to centre a diverging scale on.
     scale_fill_viridis_c(
         option = "magma", direction = -1, limits = c(0, 1), breaks = seq(0, 1, 0.25),
         na.value = "grey85", name = name, ...
@@ -576,30 +594,24 @@ model_levels <- function(models, task) {
 }
 
 plot_cross_test_heatmap <- function(
-    cross_test_df, task, scope, metric = "average_precision", comparison = "vs_dmso",
+    cross_test_df, task, scope, metric = "p_predicted",
     patient = "pooled", base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
     #' Every model (rows) tested on every treatment (columns), from
-    #' 7.evaluate_one_vs_dmso_models. Black outlines mark the treatments a
-    #' model was trained on. Grey: too few shared cells for a score.
-    #' Parentheses: at or below the no-skill level. comparison: "vs_dmso"
-    #' (tested treatment vs. DMSO) or "vs_trained" (trained class vs. tested
-    #' treatment).
-    comparison_labels <- c(
-        vs_dmso = "tested treatment\nvs. DMSO\n",
-        vs_trained = "trained class vs.\ntested treatment\n"
-    )
+    #' 7.evaluate_one_vs_dmso_models: a name of model_score_labels on the
+    #' tested treatment's cells. With p_predicted, a row is how often each
+    #' treatment is called the model's class. Black outlines mark the
+    #' treatments a model was trained on. Grey: too few shared cells for a
+    #' score. Parentheses: at or below the no-skill level.
     plot_df <- cross_test_df %>%
         filter(
             Metadata_task == task, Metadata_model_scope == scope,
-            Metadata_Biology_PatientTumor == patient,
-            # DMSO against itself has no score
-            comparison != "vs_dmso" | Metadata_relation != "dmso"
+            Metadata_Biology_PatientTumor == patient
         ) %>%
         add_treatment_dose_columns() %>%
         mutate(
-            value = .data[[paste(metric, comparison, sep = "_")]],
-            no_skill = .data[[paste(metric, "no_skill", comparison, sep = "_")]],
+            value = .data[[metric]],
+            no_skill = .data[[paste0(metric, "_no_skill")]],
             model_label = factor(
                 pretty_model(Metadata_model, task), levels = rev(model_levels(Metadata_model, task))
             )
@@ -620,7 +632,7 @@ plot_cross_test_heatmap <- function(
             size = label_size
         )
         + scale_fill_score(
-            name = paste0(score_labels[[metric]], ",\n", comparison_labels[[comparison]]),
+            name = paste0(gsub(" ", "\n", model_score_labels[[metric]]), ",\ntested\ntreatment\n"),
             guide = guide_colourbar(barheight = unit(2.2, "in"))
         )
         + scale_colour_identity()
@@ -637,11 +649,11 @@ plot_cross_test_heatmap <- function(
 }
 
 plot_patient_model_heatmap <- function(
-    performance_df, task, scope, metric = "average_precision",
+    performance_df, task, scope, metric = "p_predicted",
     base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
-    #' Each model's test score on its own task (trained class vs. DMSO),
-    #' per patient. Grey: the patient has too few cells of that class.
+    #' Each model's test score (a name of model_score_labels) on its own
+    #' class, per patient. Grey: the patient has too few cells of that class.
     #' Parentheses: at or below the no-skill level.
     plot_df <- performance_df %>%
         filter(
@@ -668,7 +680,7 @@ plot_patient_model_heatmap <- function(
             size = label_size
         )
         + scale_fill_score(
-            name = paste0(score_labels[[metric]], ",\ntreated\nvs. DMSO\n"),
+            name = paste0(gsub(" ", "\n", model_score_labels[[metric]]), ",\ntrained\nclass\n"),
             guide = guide_colourbar(barheight = unit(2.2, "in"))
         )
         + scale_colour_identity()
@@ -679,9 +691,10 @@ plot_patient_model_heatmap <- function(
 }
 
 plot_model_performance <- function(
-    performance_df, task, metric = "average_precision", shuffled_df = NULL, base_size = 16, title = NULL
+    performance_df, task, metric = "p_predicted", shuffled_df = NULL, base_size = 16, title = NULL
 ) {
-    #' Each model's test score on its own task, for both scopes: small points
+    #' Each model's test score (a name of model_score_labels) on its own
+    #' class, for both scopes: small points
     #' are patients, diamonds are all patients pooled, and ticks are the
     #' no-skill level of the pooled cells. Models are ordered by
     #' the pooled score of the all-patient model. shuffled_df (optional): rows
@@ -745,7 +758,7 @@ plot_model_performance <- function(
             limits = c(0, if (is.null(shuffled_df)) 1.12 else 1.24), breaks = seq(0, 1, 0.25)
         )
         + facet_wrap(~scope_label)
-        + labs(x = paste0("Test ", score_labels[[metric]], ", treated vs. DMSO"), y = NULL, title = title)
+        + labs(x = paste0("Test ", model_score_labels[[metric]], ", trained class"), y = NULL, title = title)
         + theme_manuscript(base_size = base_size)
         + theme(strip.text = element_text(face = "bold"), plot.subtitle = element_text(size = base_size * 0.8))
     )

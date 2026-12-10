@@ -44,18 +44,22 @@ performance_df <- read_parquet(performance_path)
 cross_test_df <- read_parquet(cross_test_path)
 trained_note <- "Black outline: treatments the model was trained on. Grey: too few cells"
 
-# every page is drawn once per score (PR AUC, then F1)
+# every page is drawn once per score (P(predicted as class), then mean P(class))
 task_grid <- expand.grid(
-    task = names(one_vs_dmso_task_labels), metric = names(score_labels), stringsAsFactors = FALSE
+    task = names(one_vs_dmso_task_labels), metric = names(model_score_labels), stringsAsFactors = FALSE
 )
+score_note <- function(metric) paste0(model_score_notes[[metric]], "\n", model_no_skill_notes[[metric]])
 
 performance_plots <- unname(Map(function(task, metric) {
     (
         plot_model_performance(
             performance_df, task, metric, base_size = base_size,
-            title = paste0(one_vs_dmso_task_labels[[task]], ": trained class vs. DMSO")
+            title = paste0(one_vs_dmso_task_labels[[task]], ": each model on its own class")
         )
-        + labs(subtitle = "Small points: patients. Diamonds and numbers: all patients pooled. Ticks: no skill")
+        + labs(subtitle = paste0(
+            "Small points: patients. Diamonds and numbers: all patients pooled. Ticks: no skill\n",
+            model_score_notes[[metric]]
+        ))
     )
 }, task_grid$task, task_grid$metric))
 performance_plots
@@ -64,15 +68,15 @@ patient_plots <- unname(Map(function(task, metric) {
     (
         plot_patient_model_heatmap(
             performance_df, task, "per_patient", metric, base_size = base_size,
-            title = paste0(one_vs_dmso_task_labels[[task]], ": one model per patient")
+            title = paste0(one_vs_dmso_task_labels[[task]], ": one set of models per patient")
         )
-        + labs(subtitle = paste0("Grey: too few cells of that treatment for a model. ", no_skill_note))
+        + labs(subtitle = paste0("Grey: too few cells of that class for a model. ", score_note(metric)))
     )
 }, task_grid$task, task_grid$metric))
 patient_plots
 
 heatmap_grid <- expand.grid(
-    scope = rev(names(scope_labels)), task = names(one_vs_dmso_task_labels), metric = names(score_labels),
+    scope = rev(names(scope_labels)), task = names(one_vs_dmso_task_labels), metric = names(model_score_labels),
     stringsAsFactors = FALSE
 )
 cross_test_plots <- unname(Map(function(task, scope, metric) {
@@ -80,28 +84,14 @@ cross_test_plots <- unname(Map(function(task, scope, metric) {
         plot_cross_test_heatmap(
             cross_test_df, task, scope, metric, base_size = base_size,
             title = paste0(
-                one_vs_dmso_task_labels[[task]], " tested on every treatment vs. DMSO (",
+                one_vs_dmso_task_labels[[task]], " tested on every treatment (",
                 tolower(scope_labels[[scope]]), ")"
             )
         )
-        + labs(subtitle = paste0("Test cells, patients pooled. ", trained_note, ". ", no_skill_note))
+        + labs(subtitle = paste0("Test cells, patients pooled. ", trained_note, "\n", score_note(metric)))
     )
 }, heatmap_grid$task, heatmap_grid$scope, heatmap_grid$metric))
 cross_test_plots
-
-specificity_plots <- unname(Map(function(task, metric) {
-    (
-        plot_cross_test_heatmap(
-            cross_test_df, task, "all_patients", metric, "vs_trained", base_size = base_size,
-            title = paste0(one_vs_dmso_task_labels[[task]], ": trained class vs. each other treatment")
-        )
-        + labs(subtitle = paste(
-            "Test cells, patients pooled, one model for all patients.",
-            "Grey: trained on, or too few cells.", no_skill_note
-        ))
-    )
-}, task_grid$task, task_grid$metric))
-specificity_plots
 
 relation_labels <- c(
     trained = "Trained\ntreatment", other_dose = "Other dose,\nsame drug",
@@ -110,12 +100,12 @@ relation_labels <- c(
 transfer_df <- cross_test_df %>%
     filter(
         Metadata_task == "treatment", Metadata_Biology_PatientTumor == "pooled",
-        Metadata_relation %in% names(relation_labels), !is.na(average_precision_vs_dmso)
+        Metadata_relation %in% names(relation_labels), !is.na(p_predicted)
     ) %>%
     select(
         Metadata_model, Metadata_model_scope, Metadata_relation,
-        score_average_precision = average_precision_vs_dmso, score_f1 = f1_vs_dmso,
-        no_skill_average_precision = average_precision_no_skill_vs_dmso, no_skill_f1 = f1_no_skill_vs_dmso
+        score_p_predicted = p_predicted, score_mean_probability = mean_probability,
+        no_skill_p_predicted = p_predicted_no_skill, no_skill_mean_probability = mean_probability_no_skill
     ) %>%
     tidyr::pivot_longer(
         -starts_with("Metadata_"), names_to = c(".value", "metric"), names_pattern = "(score|no_skill)_(.*)"
@@ -133,7 +123,7 @@ transfer_df <- cross_test_df %>%
 transfer_median_df <- transfer_df %>%
     group_by(metric, relation_label, scope_label, model_group) %>%
     summarise(across(c(score, no_skill), median), .groups = "drop")
-transfer_plots <- lapply(names(score_labels), function(score_name) {
+transfer_plots <- lapply(names(model_score_labels), function(score_name) {
     median_df <- filter(transfer_median_df, metric == score_name)
     (
         ggplot(
@@ -154,11 +144,11 @@ transfer_plots <- lapply(names(score_labels), function(score_name) {
         + scale_y_continuous(limits = c(0, 1.07), breaks = seq(0, 1, 0.25))
         + facet_grid(scope_label ~ model_group)
         + labs(
-            x = "Tested on", y = paste0("Test ", score_labels[[score_name]], " vs. DMSO"),
+            x = "Tested on", y = paste0("Test ", model_score_labels[[score_name]]),
             title = "Transfer of the treatment + dose models",
             subtitle = paste0(
                 "One line per model (mean over the tested treatments of each group)\n",
-                "Numbers: median over models. Dashed: median no-skill level"
+                "Numbers: median over models. Dashed: median no-skill level\n", model_score_notes[[score_name]]
             )
         )
         + theme_manuscript(base_size = base_size)
@@ -169,12 +159,10 @@ transfer_plots
 
 save_plots_pdf(
     lapply(
-        c(
-            performance_plots, patient_plots, cross_test_plots, specificity_plots, transfer_plots
-        ),
+        c(performance_plots, patient_plots, cross_test_plots, transfer_plots),
         add_provenance, profile_set = PROFILE_SET
     ),
     output_pdf_path,
-    width = c(rep(c(16, 16), 2), rep(c(20, 15), 2), rep(22, 12), rep(16, 2)),
-    height = c(rep(c(11, 8), 2), rep(10, 4), rep(c(14, 14, 10, 10), 2), rep(c(14, 10), 2), rep(11, 2))
+    width = c(rep(16, 4), rep(c(20, 15), 2), rep(22, 8), rep(16, 2)),
+    height = c(rep(c(11, 8), 2), rep(10, 4), rep(c(14, 14, 10, 10), 2), rep(11, 2))
 )

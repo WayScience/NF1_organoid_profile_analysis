@@ -47,8 +47,8 @@ scores_df <- read_shuffled_metrics(module_dir, names(profile_set_labels)) %>%
         Metadata_profile_set, Metadata_model_type, Metadata_task, Metadata_model, Metadata_model_scope,
         Metadata_Biology_PatientTumor, Metadata_features
     ) %>%
-    summarise(across(all_of(names(score_labels)), mean), .groups = "drop") %>%
-    tidyr::pivot_longer(all_of(names(score_labels)), names_to = "metric", values_to = "score") %>%
+    summarise(across(all_of(names(all_score_labels)), mean), .groups = "drop") %>%
+    tidyr::pivot_longer(all_of(names(all_score_labels)), names_to = "metric", values_to = "score") %>%
     filter(!is.na(score)) %>%
     mutate(
         profile_label = factor(
@@ -132,10 +132,10 @@ one_vs_dmso_df <- scores_df %>%
 one_vs_dmso_median_df <- one_vs_dmso_df %>%
     group_by(metric, profile_label, group_label, scope_label, Metadata_features, fill_group) %>%
     summarise(score = median(score), .groups = "drop")
-one_vs_dmso_plots <- lapply(names(score_labels), function(score_name) plot_real_vs_shuffled(
+one_vs_dmso_plots <- lapply(names(model_score_labels), function(score_name) plot_real_vs_shuffled(
     filter(one_vs_dmso_df, metric == score_name), one_vs_dmso_df[0, ],
     filter(one_vs_dmso_median_df, metric == score_name),
-    model_facets, paste("Test", score_labels[[score_name]]), "One-vs-DMSO models: real vs. shuffled features",
+    model_facets, paste("Test", model_score_labels[[score_name]]), "One-vs-DMSO models: real vs. shuffled features",
     paste0(
         "Coloured: real features; grey: shuffled features (mean of 5 shuffles). ",
         "Points: models, all patients pooled\n",

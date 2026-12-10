@@ -22,7 +22,13 @@ import pathlib
 
 import pandas as pd
 from notebook_init_utils import init_notebook
-from treatment_model_utils import PROFILE_SETS, SCORES, module_subdir, profile_set_paths
+from treatment_model_utils import (
+    MODEL_SCORES,
+    PROFILE_SETS,
+    SCORES,
+    module_subdir,
+    profile_set_paths,
+)
 
 root_dir, in_notebook = init_notebook()
 root_dir = pathlib.Path(root_dir)
@@ -78,7 +84,7 @@ performance_df = tables["one_vs_dmso_performance"]
 performance_df[performance_df["Metadata_Biology_PatientTumor"] == "pooled"].pivot_table(
     index=["Metadata_task", "Metadata_model_scope"],
     columns="Metadata_profile_set",
-    values=list(SCORES),
+    values=list(MODEL_SCORES),
     aggfunc="median",
 ).round(3)
 

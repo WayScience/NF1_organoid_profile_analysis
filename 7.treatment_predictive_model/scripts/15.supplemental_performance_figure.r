@@ -60,26 +60,27 @@ binary_metric_panels <- lapply(names(score_labels), function(metric) {
 
 performance_df <- read_parquet(performance_path)
 shuffled_df <- read_shuffled_metrics(module_dir, PROFILE_SET)
-# PR AUC for both tasks, then F1 for both tasks
+# P(predicted as class) for both tasks, then mean P(class) for both tasks
 panel_grid <- expand.grid(
-    task = names(one_vs_dmso_task_labels), metric = names(score_labels), stringsAsFactors = FALSE
+    task = names(one_vs_dmso_task_labels), metric = names(model_score_labels), stringsAsFactors = FALSE
 )
 model_panels <- unname(Map(function(task, metric) {
     (
         plot_model_performance(
             performance_df, task, metric, shuffled_df = shuffled_df, base_size = base_size,
-            title = paste0(one_vs_dmso_task_labels[[task]], ": trained class vs. DMSO")
+            title = paste0(one_vs_dmso_task_labels[[task]], ": each model on its own class")
         )
         + labs(subtitle = paste0(
             "Small points: patients. Diamonds, bold: all patients pooled. Ticks: no skill\n",
-            "Open circles, italics: same models trained on shuffled features (mean of 5 shuffles)"
+            "Open circles, italics: same models trained on shuffled features (mean of 5 shuffles)\n",
+            model_score_notes[[metric]]
         ))
     )
 }, panel_grid$task, panel_grid$metric))
 panel_cross_test <- plot_cross_test_heatmap(
-    read_parquet(cross_test_path), "treatment", "all_patients", base_size = base_size,
-    title = "Treatment + dose models tested on every treatment vs. DMSO (black outline: trained on)"
-) + labs(subtitle = no_skill_note)
+    read_parquet(cross_test_path), "treatment", "all_patients", "mean_probability", base_size = base_size,
+    title = "Treatment + dose models tested on every treatment (black outline: trained on)"
+) + labs(subtitle = paste0(model_score_notes[["mean_probability"]], ". ", model_no_skill_notes[["mean_probability"]]))
 
 width <- 30
 height <- 52
@@ -94,10 +95,10 @@ row_binary_curves <- wrap_plots(
 row_binary_metrics <- wrap_plots(
     tagged(binary_metric_panels[[1]], "C"), tagged(binary_metric_panels[[2]], "D"), nrow = 1
 ) & tag_theme
-row_models_pr_auc <- wrap_plots(
+row_models_p_predicted <- wrap_plots(
     tagged(model_panels[[1]], "E"), tagged(model_panels[[2]], "F"), nrow = 1
 ) & tag_theme
-row_models_f1 <- wrap_plots(
+row_models_mean_probability <- wrap_plots(
     tagged(model_panels[[3]], "G"), tagged(model_panels[[4]], "H"), nrow = 1
 ) & tag_theme
 row_cross_test <- tagged(panel_cross_test, "I") + tag_theme
@@ -105,8 +106,8 @@ row_cross_test <- tagged(panel_cross_test, "I") + tag_theme
 supplemental_figure <- wrap_plots(
     wrap_elements(row_binary_curves),
     wrap_elements(row_binary_metrics),
-    wrap_elements(row_models_pr_auc),
-    wrap_elements(row_models_f1),
+    wrap_elements(row_models_p_predicted),
+    wrap_elements(row_models_mean_probability),
     wrap_elements(row_cross_test),
     ncol = 1,
     heights = c(1.3, 1, 1.2, 1.2, 1.5)

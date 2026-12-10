@@ -45,9 +45,13 @@ base_size <- 18
 task_labels <- c(
     cytotoxic = "Cytotoxic vs. DMSO",
     meki = "MEKi vs. DMSO",
-    treatment = "Treatment + dose vs. DMSO (mean over models)",
-    target = "Target vs. DMSO (mean over models)"
+    treatment = "Treatment + dose models (mean over models)",
+    target = "Target models (mean over models)"
 )
+# the tasks scored by each score
+score_tasks <- function(metric) {
+    if (metric %in% names(score_labels)) c("cytotoxic", "meki") else c("treatment", "target")
+}
 family_levels <- c("3D hand-engineered", "3D deep learning", "2D hand-engineered")
 
 label_df <- function(df) {
@@ -84,15 +88,19 @@ facet_p_df <- friedman_df %>%
 
 options(repr.plot.width = 26, repr.plot.height = 13)
 plot_overview <- function(metric) (
-    ggplot(patient_df, aes(x = profile_label, y = .data[[metric]]))
+    ggplot(filter(patient_df, Metadata_task %in% score_tasks(metric)), aes(x = profile_label, y = .data[[metric]]))
     + geom_boxplot(aes(fill = profile_label), outlier.shape = NA, alpha = 0.35, width = 0.65)
     + geom_point(
         aes(colour = profile_label),
         position = position_jitter(width = 0.15, height = 0, seed = 0), size = 1.8, alpha = 0.8
     )
-    + geom_point(data = pooled_df, shape = 23, size = 4.5, fill = "black", colour = "white", stroke = 0.8)
     + geom_point(
-        data = pooled_df, aes(y = .data[[paste0(metric, "_no_skill")]]), shape = 4, size = 3, stroke = 1.2
+        data = filter(pooled_df, Metadata_task %in% score_tasks(metric)),
+        shape = 23, size = 4.5, fill = "black", colour = "white", stroke = 0.8
+    )
+    + geom_point(
+        data = filter(pooled_df, Metadata_task %in% score_tasks(metric)),
+        aes(y = .data[[paste0(metric, "_no_skill")]]), shape = 4, size = 3, stroke = 1.2
     )
     + geom_text(
         data = filter(facet_p_df, Metadata_metric == metric), aes(x = Inf, y = 0.05, label = p_label),
@@ -106,14 +114,14 @@ plot_overview <- function(metric) (
         labeller = labeller(scope_label = label_wrap_gen(14), task_label = label_wrap_gen(28))
     )
     + labs(
-        x = NULL, y = paste("Test", score_labels[[metric]]),
+        x = NULL, y = paste("Test", all_score_labels[[metric]]),
         title = paste0("Every model on every profile set (", test_unit_label, ")"),
         subtitle = "Points: single patients; black diamond: all patients' test cells pooled; cross: no-skill level (pooled)"
     )
     + theme_manuscript(base_size = base_size, x_text = "angled")
     + theme(strip.text = element_text(face = "bold"), plot.margin = margin(5.5, 5.5, 5.5, 60))
 )
-overview_plots <- lapply(names(score_labels), plot_overview)
+overview_plots <- lapply(names(all_score_labels), plot_overview)
 overview_plots
 
 plot_patient_heatmap <- function(task, scope, metric) {
@@ -137,7 +145,7 @@ plot_patient_heatmap <- function(task, scope, metric) {
             aes(label = score_tile_label(value, no_skill), colour = score_text_colour(value)),
             size = base_size / 5.5
         )
-        + scale_fill_score(name = paste("Test", score_labels[[metric]]))
+        + scale_fill_score(name = paste("Test", gsub(" ", "\n", all_score_labels[[metric]])))
         + scale_colour_identity()
         + facet_grid(~column_group, scales = "free_x", space = "free_x")
         + labs(
@@ -153,10 +161,10 @@ plot_patient_heatmap <- function(task, scope, metric) {
     )
 }
 
-options(repr.plot.width = 26, repr.plot.height = 30)
-patient_heatmap_plots <- lapply(names(score_labels), function(metric) {
+options(repr.plot.width = 26, repr.plot.height = 15)
+patient_heatmap_plots <- lapply(names(all_score_labels), function(metric) {
     wrap_plots(
-        lapply(names(task_labels), function(task) {
+        lapply(score_tasks(metric), function(task) {
             wrap_plots(
                 plot_patient_heatmap(task, "per_patient", metric),
                 plot_patient_heatmap(task, "all_patients", metric),
@@ -172,7 +180,8 @@ mean_rank_df <- ranks_df %>%
     group_by(Metadata_metric, profile_label, task_label, scope_label) %>%
     summarise(mean_rank = mean(rank), .groups = "drop")
 summary_df <- pooled_df %>%
-    tidyr::pivot_longer(all_of(names(score_labels)), names_to = "Metadata_metric", values_to = "value") %>%
+    tidyr::pivot_longer(all_of(names(all_score_labels)), names_to = "Metadata_metric", values_to = "value") %>%
+    filter(!is.na(value)) %>%
     left_join(mean_rank_df, by = c("Metadata_metric", "profile_label", "task_label", "scope_label")) %>%
     mutate(
         label = if_else(
@@ -193,7 +202,7 @@ plot_summary <- function(metric) (
         aes(label = label, colour = score_text_colour(value)),
         size = base_size / 4.5, lineheight = 0.85
     )
-    + scale_fill_score(name = score_labels[[metric]])
+    + scale_fill_score(name = gsub(" ", "\n", all_score_labels[[metric]]))
     + scale_colour_identity()
     + facet_grid(family ~ task_label, scales = "free_y", space = "free_y",
         labeller = labeller(task_label = label_wrap_gen(18), family = label_wrap_gen(12)))
@@ -201,17 +210,17 @@ plot_summary <- function(metric) (
     + labs(
         x = NULL, y = NULL,
         title = "Pooled test score per profile set and model",
-        subtitle = paste0(score_labels[[metric]], ", treated vs. DMSO. Parentheses: mean rank across patients (1 = best)")
+        subtitle = paste0(all_score_labels[[metric]], ". Parentheses: mean rank across patients (1 = best)")
     )
     + theme_manuscript(base_size = base_size)
     + theme(panel.grid = element_blank(), strip.text = element_text(face = "bold"))
 )
-summary_plots <- lapply(names(score_labels), plot_summary)
+summary_plots <- lapply(names(all_score_labels), plot_summary)
 summary_plots
 
 save_plots_pdf(
     lapply(c(overview_plots, patient_heatmap_plots, summary_plots), add_provenance),
     output_pdf_path,
-    width = rep(c(26, 26, 18), each = 2),
-    height = rep(c(13, 30, 11), each = 2)
+    width = rep(c(16, 26, 12), each = 4),
+    height = rep(c(13, 15, 11), each = 4)
 )
