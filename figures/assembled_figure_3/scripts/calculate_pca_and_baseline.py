@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# # Figure 3: PCA loadings and baseline (DMSO) feature differences
+# # Figure 3: PCA and baseline (DMSO) feature differences
 #
 # Calculates the tables behind Figure 3 panels B-E:
 #
-# 1. **PCA** of three sets of profiles, with the loading of every feature and how much of every component lies between tumor types, between patients of one tumor type, and within patients: the consensus profiles (the same samples and features as the heatmaps), the untreated (DMSO) wells before normalization, and the single cells.
+# 1. **PCA** of three sets of profiles, with the share of the variance each component explains: the consensus profiles (the same samples and features as the heatmaps), the untreated (DMSO) wells before normalization, and the single cells.
 # 2. **Baseline differences**: how untreated (DMSO) organoids differ between tumor types, between patients of the same tumor type, and between wells of the same patient.
 # 3. **UMAP of the untreated (DMSO) cells**, from the same features as the baseline part.
 #
@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import umap
 from notebook_init_utils import init_notebook
-from scipy.stats import f_oneway, kruskal
+from scipy.stats import kruskal
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 from statsmodels.stats.multitest import multipletests
@@ -49,7 +49,6 @@ baseline_pca_scores_path = results_dir / "baseline_pca_scores.parquet"
 sc_pca_scores_path = results_dir / "sc_pca_scores.parquet"
 dmso_umap_path = results_dir / "dmso_umap.parquet"
 pca_drivers_path = results_dir / "pca_drivers.parquet"
-pca_loadings_path = results_dir / "pca_loadings.parquet"
 baseline_patient_means_path = results_dir / "baseline_patient_means.parquet"
 baseline_variance_path = results_dir / "baseline_variance_components.parquet"
 baseline_within_type_path = results_dir / "baseline_within_tumor_type.parquet"
@@ -73,7 +72,6 @@ UMAP_SETTINGS = {
     "metric": "cosine",
     "repulsion_strength": 2,
 }
-N_PERMUTATIONS = 9999
 SEED = 0
 
 
@@ -102,9 +100,7 @@ print("Patients without the debris filter:", list(unfiltered[unfiltered].index))
 
 
 # ## Helpers
-# `nested_variance` gives the nested variance components of every column: between tumor types, between patients of one tumor type, and within patients. Raw sums of squares would favour the patient level by chance, because it has more groups than the tumor-type level. The components (method of moments, negative estimates set to zero) correct for the number of groups and samples.
-#
-# `run_pca` adds a test of tumor type for every component. The patient is the replicate: the F statistic of the patients' mean scores between tumor types is compared with those after shuffling the tumor types over the patients (Benjamini-Hochberg corrected over the components of one PCA).
+# `nested_variance` gives the nested variance components of every column (used for the baseline features): between tumor types, between patients of one tumor type, and within patients. Raw sums of squares would favour the patient level by chance, because it has more groups than the tumor-type level. The components (method of moments, negative estimates set to zero) correct for the number of groups and samples.
 
 # In[ ]:
 
@@ -143,56 +139,25 @@ def nested_variance(values: pd.DataFrame, patient: np.ndarray) -> pd.DataFrame:
     return shares.div(shares.sum(axis=1), axis=0)
 
 
-def tumor_type_p_values(scores: pd.DataFrame, patient: np.ndarray) -> np.ndarray:
-    """Permutation p-value of tumor type for each column, with patients as replicates."""
-    means = scores.groupby(np.asarray(patient)).mean()
-    types = means.index.map(tumor_types).to_numpy()
-    rng = np.random.default_rng(SEED)
-
-    def f_statistic(labels):
-        groups = [means.to_numpy()[labels == t] for t in np.unique(types)]
-        return f_oneway(*groups, axis=0).statistic
-
-    observed = f_statistic(types)
-    shuffled = np.array(
-        [f_statistic(rng.permutation(types)) for _ in range(N_PERMUTATIONS)]
-    )
-    # the tolerance counts a shuffle that only renames the groups as a tie
-    return (1 + (shuffled >= observed * (1 - 1e-9)).sum(axis=0)) / (1 + N_PERMUTATIONS)
-
-
-def run_pca(profile: str, scaled: np.ndarray, features: list, patient: np.ndarray):
-    """PCA of samples x features (features scaled to unit variance). Returns the scores, the
-    loadings (correlation of each feature with each component, so -1 to 1) and the table
-    of what each component separates."""
+def run_pca(profile: str, scaled: np.ndarray):
+    """PCA of samples x features (features scaled to unit variance). Returns the scores and
+    the share of the variance each component explains."""
     pca = PCA(n_components=N_COMPONENTS, svd_solver="full")
     components = [f"PC{i + 1}" for i in range(N_COMPONENTS)]
     scores = pd.DataFrame(pca.fit_transform(scaled), columns=components)
-    correlations = (
-        pca.components_.T
-        * scores.std(ddof=0).to_numpy()
-        / np.std(scaled, axis=0)[:, None]
+    drivers = pd.DataFrame(
+        {
+            "profile": profile,
+            "component": components,
+            "explained_variance_ratio": pca.explained_variance_ratio_,
+        }
     )
-    loadings = (
-        pd.DataFrame(correlations, index=features, columns=components)
-        .rename_axis("feature")
-        .reset_index()
-        .melt(id_vars="feature", var_name="component", value_name="loading")
-        .assign(profile=profile)
-    )
-    drivers = nested_variance(scores, patient).rename_axis("component").reset_index()
-    drivers.insert(0, "profile", profile)
-    drivers["explained_variance_ratio"] = pca.explained_variance_ratio_
-    drivers["tumor_type_p"] = tumor_type_p_values(scores, patient)
-    drivers["tumor_type_p_adj_bh"] = multipletests(
-        drivers["tumor_type_p"], method="fdr_bh"
-    )[1]
     print(drivers.round(3).to_string())
-    return scores, loadings, drivers
+    return scores, drivers
 
 
 # ## PCA of the consensus profiles
-# Features are scaled to unit variance first. Otherwise a few ER intensity features, whose variance is many times that of a typical feature, would define the components. The loading saved is the correlation between the feature and the component, so it runs from -1 to 1 and compares across components.
+# Features are scaled to unit variance first. Otherwise a few ER intensity features, whose variance is many times that of a typical feature, would define the components.
 
 # In[ ]:
 
@@ -202,11 +167,8 @@ consensus = consensus[
     (consensus[PATIENT] != EXCLUDED_PATIENT) & consensus[TREATMENT].notna()
 ].dropna(subset=feature_columns)
 
-consensus_scores, consensus_loadings, consensus_drivers = run_pca(
-    "consensus",
-    StandardScaler().fit_transform(consensus[feature_columns]),
-    feature_columns,
-    consensus[PATIENT].to_numpy(),
+consensus_scores, consensus_drivers = run_pca(
+    "consensus", StandardScaler().fit_transform(consensus[feature_columns])
 )
 pca_scores = pd.concat(
     [
@@ -271,7 +233,7 @@ patient_means = wells.groupby(level=PATIENT).mean()
 
 
 # ## Baseline variance components
-# For each feature: between tumor types, between patients of one tumor type, and between wells of one patient.
+# For each feature: between tumor types, between patients of one tumor type, and between wells of one patient. The between-tumor-type share ranks the features of the top block of the baseline heatmap.
 
 # In[ ]:
 
@@ -291,9 +253,7 @@ print(variance.median().round(3))
 # In[ ]:
 
 
-baseline_scores, baseline_loadings, baseline_drivers = run_pca(
-    "baseline_wells", wells.to_numpy(), baseline_features, well_patient.to_numpy()
-)
+baseline_scores, baseline_drivers = run_pca("baseline_wells", wells.to_numpy())
 baseline_scores = pd.concat(
     [wells.index.to_frame(index=False), baseline_scores], axis=1
 )
@@ -326,11 +286,8 @@ print(f"{len(dmso_umap)} of {len(raw_dmso)} DMSO cells in the UMAP")
 
 
 sc_scaled = StandardScaler().fit_transform(sc_features[feature_columns])
-sc_scores, sc_loadings, sc_drivers = run_pca(
-    "single_cells",
-    np.clip(sc_scaled, -SC_CLIP_SD, SC_CLIP_SD),
-    feature_columns,
-    sc_features[PATIENT].to_numpy(),
+sc_scores, sc_drivers = run_pca(
+    "single_cells", np.clip(sc_scaled, -SC_CLIP_SD, SC_CLIP_SD)
 )
 sc_scores = pd.concat(
     [sc_features[CELL_KEYS].reset_index(drop=True), sc_scores], axis=1
@@ -338,9 +295,6 @@ sc_scores = pd.concat(
 sc_scores[TUMOR_TYPE] = sc_scores[PATIENT].map(tumor_types)
 sc_scores.to_parquet(sc_pca_scores_path, index=False)
 
-pd.concat([consensus_loadings, baseline_loadings, sc_loadings]).to_parquet(
-    pca_loadings_path, index=False
-)
 pd.concat([consensus_drivers, baseline_drivers, sc_drivers]).to_parquet(
     pca_drivers_path, index=False
 )

@@ -33,9 +33,13 @@ consensus_path <- file.path(
 )
 figures_dir <- file.path(root_dir, "figures", "assembled_figure_3", "figures")
 heatmap_panel_path <- file.path(figures_dir, "heatmap_panel.pdf")
-individual_dir <- file.path(figures_dir, "individual_plots")
-individual_plots_path <- file.path(individual_dir, "heatmap_panel_plots.pdf")
-dir.create(individual_dir, recursive = TRUE, showWarnings = FALSE)
+# the panel's plots, one per page: read by assembled_figure_3.ipynb, which deletes them once
+# they are in the pages of the individual plots
+panels_dir <- file.path(figures_dir, "panels")
+individual_plots_path <- file.path(panels_dir, "heatmap_panel_plots.pdf")
+dir.create(panels_dir, recursive = TRUE, showWarnings = FALSE)
+# as a script, drawing the heatmaps would otherwise open the default device and leave Rplots.pdf
+if (!interactive()) pdf(NULL)
 
 # Text sizes (pt) and dimensions at the panel's printed size
 FONT_TITLE <- 20
@@ -299,3 +303,4 @@ for (i in seq_along(individual_heatmaps)) {
     page_heights[i] <- TITLE_HEIGHT + individual_heights[[i]] + legend_height + 0.2
 }
 save_plots_pdf(pages, individual_plots_path, width = page_widths, height = page_heights)
+

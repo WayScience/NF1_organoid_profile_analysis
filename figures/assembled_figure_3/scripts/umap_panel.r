@@ -32,9 +32,11 @@ all_umap_path <- file.path(root_dir, "1.EDA", "results", "umap", "3D_scfs_umap.p
 dmso_umap_path <- file.path(module_dir, "results", "dmso_umap.parquet")
 figures_dir <- file.path(module_dir, "figures")
 umap_panel_path <- file.path(figures_dir, "umap_panel.pdf")
-individual_dir <- file.path(figures_dir, "individual_plots")
-individual_plots_path <- file.path(individual_dir, "umap_panel_plots.pdf")
-dir.create(individual_dir, recursive = TRUE, showWarnings = FALSE)
+# the panel's plots, one per page: read by assembled_figure_3.ipynb, which deletes them once
+# they are in the pages of the individual plots
+panels_dir <- file.path(figures_dir, "panels")
+individual_plots_path <- file.path(panels_dir, "umap_panel_plots.pdf")
+dir.create(panels_dir, recursive = TRUE, showWarnings = FALSE)
 
 SEED <- 0
 BASE_SIZE <- 18
@@ -44,7 +46,7 @@ PAGE_WIDTH <- 26
 PAGE_HEIGHT <- 8.5
 # Panel identifiers of this panel's plots, and their size on this page: 23 pt prints as 18 pt
 # once the panel is scaled to its place in Figure 3 (page width 26 in, figure width 20 in).
-TAGS <- LETTERS[21:24]
+TAGS <- LETTERS[14:17]
 TAG_SIZE <- 23
 
 set.seed(SEED)

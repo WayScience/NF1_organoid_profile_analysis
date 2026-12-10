@@ -1251,9 +1251,6 @@ parse_3d_features <- function(features) {
     )
 }
 
-# levels of a nested tumor type > patient > sample design, for the PCA helpers below
-variance_level_palette <- c(tumor_type = "#4d4d4d", patient = "#5ab4ac", within_patient = "#d8b365")
-
 pc_axis_labels <- function(drivers) {
     #' "PC1 (18.6% of variance)" for every component of one PCA, named by component.
     setNames(
@@ -1283,85 +1280,6 @@ plot_pc_scree <- function(drivers, base_size = 14) {
         + labs(x = "PC", y = "Variance explained", title = "Scree plot", subtitle = "Bars: each PC; line: cumulative")
         + theme_manuscript(base_size = base_size)
         + theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank())
-    )
-}
-
-plot_pc_drivers <- function(drivers, within_label, q_threshold = 0.05, base_size = 14) {
-    #' Share of every component's variance between tumor types, between the patients of one
-    #' tumor type, and within patients. A star marks components that differ between tumor
-    #' types (patients as replicates).
-    #'
-    #' drivers: data.frame with columns component, tumor_type, patient, within_patient
-    #' and tumor_type_p_adj_bh, in PC order
-    #' within_label: legend text of the within-patient level
-    level_labels <- c(
-        tumor_type = "Between tumor types",
-        patient = "Between patients of one tumor type",
-        within_patient = within_label
-    )
-    components <- drivers$component
-    shares <- drivers %>%
-        tidyr::pivot_longer(names(level_labels), names_to = "level", values_to = "share") %>%
-        mutate(
-            component = factor(component, levels = components),
-            # tumor type at the bottom of each bar
-            level = factor(level, levels = rev(names(level_labels)))
-        )
-    stars <- drivers %>%
-        filter(tumor_type_p_adj_bh < q_threshold) %>%
-        mutate(component = factor(component, levels = components))
-    (
-        ggplot(shares, aes(x = component, y = share))
-        + geom_col(aes(fill = level), width = 0.75)
-        + geom_text(data = stars, aes(y = 1.04), label = "*", size = base_size / 2)
-        + scale_x_discrete(labels = function(x) sub("PC", "", x), drop = FALSE)
-        + scale_y_continuous(
-            labels = function(y) paste0(100 * y, "%"), breaks = seq(0, 1, 0.25),
-            limits = c(0, 1.1), expand = expansion(0)
-        )
-        + scale_fill_manual(
-            values = variance_level_palette, labels = level_labels,
-            breaks = names(level_labels), name = NULL
-        )
-        + labs(
-            x = "PC", y = "Share of the PC's variance", title = "What separates each PC",
-            subtitle = sprintf(
-                ifelse(nrow(stars) > 0, "* tumor types differ, q < %s", "Tumor types differ on no PC (q < %s)"),
-                q_threshold
-            )
-        )
-        + guides(fill = guide_legend(ncol = 1))
-        + theme_manuscript(base_size = base_size)
-        + theme(
-            legend.position = "bottom", panel.grid.major.x = element_blank(),
-            panel.grid.minor = element_blank()
-        )
-    )
-}
-
-plot_pc_loadings <- function(loadings, pc, n_features = 10, base_size = 14) {
-    #' The features most correlated with one component, in either direction. Features that
-    #' share a label (one texture measurement in several directions) are shown once.
-    #'
-    #' loadings: data.frame with columns component, loading, label and feature_type
-    top <- loadings %>%
-        filter(component == pc) %>%
-        arrange(desc(abs(loading))) %>%
-        distinct(label, .keep_all = TRUE) %>%
-        slice_head(n = n_features) %>%
-        mutate(label = reorder(label, loading))
-    (
-        ggplot(top, aes(x = loading, y = label, fill = feature_type))
-        + geom_col(width = 0.75, show.legend = TRUE)
-        + geom_vline(xintercept = 0, colour = "grey30")
-        + scale_x_continuous(limits = c(-1, 1), breaks = c(-1, 0, 1))
-        + scale_fill_manual(
-            values = feature_type_palette, limits = sort(unique(loadings$feature_type)),
-            name = "Feature type"
-        )
-        + labs(x = paste("Correlation with", pc), y = NULL, title = paste("Features driving", pc))
-        + theme_manuscript(base_size = base_size)
-        + theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank())
     )
 }
 

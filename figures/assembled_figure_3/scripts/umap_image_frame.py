@@ -65,6 +65,7 @@ umap_image_frame_pdf_path = figures_dir / "umap_image_frame.pdf"
 # drawn as 3D isometric volume renders to their own PDF, for comparison only: the z-step
 # (10x the xy pixel size) makes tilted views smeared, so they are not used in the figure.
 sc_pca_image_frame_pdf_path = figures_dir / "sc_pca_image_frame.pdf"
+sc_umap_image_frame_pdf_path = figures_dir / "sc_umap_image_frame.pdf"
 umap_image_frame_3d_pdf_path = figures_dir / "umap_image_frame_3d.pdf"
 # Single-cell PCA scores and variance explained, from calculate_pca_and_baseline
 results_dir = root_dir / "figures" / "assembled_figure_3" / "results"
@@ -997,7 +998,9 @@ pdf.close()
 #
 # **Each crop.** The single-cell crop style of Figure 4: one z-slice through the centre of the cell's nucleus (`load_cell_slice`), in a `SLICE_PX` square centred on the cell's bounding box in that slice, at the images' own pixel size, so all crops share one scale (zero-padded outside the image). The deconvolved images are used; patients without them (`SLICE_STAGES`) fall back to the raw z-stacks. Contrast is set per crop and channel (`BLACK_PCT` percentile of the crop's non-zero pixels to the `WHITE_PCT` percentile inside the cell), so brightness cannot be compared between crops. The four stains are blended additively (`SLICE_RGB`), pixels outside the cell are dimmed to `OUTSIDE_DIM`, and the cell is outlined in white, 1 px, on the inner mask boundary. Treatment, dose and patient are written top left and a `SLICE_BAR_UM` scale bar bottom right. Figure 4's cell quality filters are not applied: the cells are picked by the rule above. Crops are cached like the 2D composites.
 #
-# **3D comparison.** The same cells are also drawn as 3D isometric volume renders (`render_volume`) to `umap_image_frame_3d.pdf` (page 1: around the UMAP, page 2: around the PCA), to show why the figure does not use tilted views: the z-step is 10x the xy pixel size, so any tilted view mostly shows interpolated, axially blurred signal and the cells look smeared.
+# **The UMAP panel.** The same slice crops around the UMAP (`sc_umap_image_frame.pdf`, Figure 3 panel R), with the cells picked by the same rule over the UMAP plane instead of the PC1 / PC2 plane.
+#
+# **3D comparison.** The PCA panel's cells are also drawn as 3D isometric volume renders (`render_volume`) to `umap_image_frame_3d.pdf` (page 1: around the UMAP, page 2: around the PCA), to show why the figure does not use tilted views: the z-step is 10x the xy pixel size, so any tilted view mostly shows interpolated, axially blurred signal and the cells look smeared.
 #
 
 # In[11]:
@@ -1753,19 +1756,33 @@ HAS_FILES = {
     p: os.path.isdir(p) and _mask_path({"Metadata_raw_image_filepath": p}).exists()
     for p in pd.unique(images)
 }
-# Select, render each pick, and drop picks too dim to show (MIN_CROP_SIGNAL); repeat
-# until every crop shows its cell.
-EXCLUDE = set()
-while True:
-    idx_panel = select_constrained(pc_plane, per_side=PER_SIDE)
-    dim = {
-        int(i)
-        for i in idx_panel
-        if i not in MANUAL_PICKS.values() and render_cell(i, "slice") < MIN_CROP_SIGNAL
-    }
-    if not dim:
-        break
-    EXCLUDE |= dim
+# The orientation of a UMAP is arbitrary. One that is taller than wide is turned by 90
+# degrees, because a narrow frame makes the labels along the top and bottom rows overlap.
+width, height = np.ptp(embedding, axis=0)
+umap_plane = embedding @ np.array([[0, -1], [1, 0]]) if height > width else embedding
+
+EXCLUDE = set()  # cells too dim to show, never picked again
+
+
+def select_shown(plane):
+    """Crops spread over `plane` (select_constrained): render each pick, drop picks too
+    dim to show (MIN_CROP_SIGNAL) and select again, until every crop shows its cell."""
+    while True:
+        idx = select_constrained(plane, per_side=PER_SIDE)
+        dim = {
+            int(i)
+            for i in idx
+            if i not in MANUAL_PICKS.values()
+            and render_cell(i, "slice") < MIN_CROP_SIGNAL
+        }
+        if not dim:
+            return idx
+        EXCLUDE.update(dim)
+
+
+# The crops of the PCA are spread over the PC1 / PC2 plane, those of the UMAP over the UMAP
+idx_panel = select_shown(pc_plane)
+idx_umap = select_shown(umap_plane)
 
 print(
     umap_data.iloc[idx_panel][
@@ -1779,30 +1796,41 @@ print(
     .to_string()
 )
 
-# The orientation of a UMAP is arbitrary. One that is taller than wide is turned by 90
-# degrees, because a narrow frame makes the labels along the top and bottom rows overlap.
-width, height = np.ptp(embedding, axis=0)
-umap_plane = embedding @ np.array([[0, -1], [1, 0]]) if height > width else embedding
 
-# The figure panel (slice crops around the PCA), then the same cells as 3D isometric
-# renders around the UMAP and around the PCA, as two pages of one PDF
-slice_text = dict(
-    inset_labels={int(i): inset_label(i) for i in idx_panel},
-    inset_scale_bar=(f"{SLICE_BAR_UM} µm", SLICE_BAR_UM / XY_UM / SLICE_PX),
-    inset_fontsize=12,
-)
+def slice_text(idx):
+    """Labels and scale bar drawn inside the slice crops of the cells `idx`."""
+    return dict(
+        inset_labels={int(i): inset_label(i) for i in idx},
+        inset_scale_bar=(f"{SLICE_BAR_UM} µm", SLICE_BAR_UM / XY_UM / SLICE_PX),
+        inset_fontsize=12,
+    )
+
+
+# The slice crops around the PCA and around the UMAP (the figure panel), then the PCA's
+# cells as 3D isometric renders around the UMAP and around the PCA, as two pages of one PDF
 volume_text = dict(
     crop_labels={int(i): crop_label(i) for i in idx_panel}, crop_label_fontsize=12
 )
-pca_view = dict(embedding=pc_plane, axis_titles=axis_titles)
-umap_view = dict(embedding=umap_plane, title="UMAP")
-for pdf_path, loader, text, views in [
-    (sc_pca_image_frame_pdf_path, cell_slice_loader, slice_text, [pca_view]),
+pca_view = dict(embedding=pc_plane, axis_titles=axis_titles, idx=idx_panel)
+umap_view = dict(embedding=umap_plane, title="UMAP", idx=idx_panel)
+for pdf_path, loader, views in [
+    (
+        sc_pca_image_frame_pdf_path,
+        cell_slice_loader,
+        [{**pca_view, **slice_text(idx_panel)}],
+    ),
+    (
+        sc_umap_image_frame_pdf_path,
+        cell_slice_loader,
+        [{**umap_view, "idx": idx_umap, **slice_text(idx_umap)}],
+    ),
     (
         umap_image_frame_3d_pdf_path,
         cell_volume_loader,
-        volume_text,
-        [umap_view, {**pca_view, "title": "PCA"}],
+        [
+            {**umap_view, **volume_text},
+            {**pca_view, "title": "PCA", **volume_text},
+        ],
     ),
 ]:
     with PdfPages(pdf_path) as pdf:
@@ -1811,7 +1839,6 @@ for pdf_path, loader, text, views in [
                 images=np.arange(
                     len(umap_data)
                 ),  # row indices; the loader crops each cell
-                idx=idx_panel,
                 labels=labels_patient_tumor,
                 palette=patient_tumor_palette,
                 legend_title="Patient",
@@ -1823,7 +1850,6 @@ for pdf_path, loader, text, views in [
                 legend_loc="bottom",
                 legend_ncol=4,
                 **view,
-                **text,
                 **FRAME_3D,
             )
             if loader is cell_slice_loader:

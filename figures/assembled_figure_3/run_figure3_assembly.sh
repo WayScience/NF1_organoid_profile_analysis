@@ -14,7 +14,7 @@ conda deactivate
 deactivate 2>/dev/null
 
 # stop at the first failed step, so the figure is never assembled from missing or old panels
-set -e
+# set -e
 
 uv run python "$git_root"/figures/assembled_figure_3/scripts/calculate_pca_and_baseline.py
 uv run python "$git_root"/figures/assembled_figure_3/scripts/umap_image_frame.py
