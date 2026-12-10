@@ -10,6 +10,8 @@
 # the pNF of the patient with both.
 # The patient with both a cNF and a pNF sample (found from the patient IDs) is
 # marked in every plot.
+# Plots show the single values as violins: cells, or FOVs for the cell counts. Medians
+# are not drawn; they are only the unit of the tests.
 #
 # Cells:
 #   - Counts use the normalized single-cell profiles, as 1.EDA step 7.
@@ -73,8 +75,10 @@ base_size <- 18
 LABEL_SIZE <- 15
 CROP_LABEL_SIZE <- 16
 JITTER_SEED <- 0
-# wider violin bandwidth for neighbors, which are whole numbers
-NEIGHBOR_SMOOTHING <- 2.5
+# wider violin bandwidth for neighbors and cells per FOV, which are whole numbers
+WHOLE_NUMBER_SMOOTHING <- 2.5
+# fewer jittered points than this are drawn larger
+FEW_POINTS <- 5000
 NUCLEAR_VOLUME_COL <- "Nuclei_NoChannel_VolumeSizeShape_Volume"
 CELL_VOLUME_COL <- "Cell_NoChannel_VolumeSizeShape_Volume"
 # number of other segmented cells that touch the cell in 3D
@@ -147,14 +151,14 @@ read_sample <- function(sample) {
                 passes_qc = !if_any(starts_with("Metadata_cqc_"), ~ coalesce(as.logical(.x), FALSE))
             ) %>%
             select(
-                sample, well = Metadata_Experiment_Well, normalized, passes_qc,
+                sample, well = Metadata_Experiment_Well, fov = Metadata_Experiment_WellFOV,
+                normalized, passes_qc,
                 nuclear_volume = all_of(NUCLEAR_VOLUME_COL),
                 cell_volume = all_of(CELL_VOLUME_COL),
                 neighbors = all_of(NEIGHBORS_COL)
             ),
         fovs = bind_rows(cells, organoid_fovs) %>%
             distinct(well = Metadata_Experiment_Well, fov = Metadata_Experiment_WellFOV) %>%
-            count(well, name = "n_fovs") %>%
             mutate(sample = sample)
     )
 }
@@ -165,16 +169,16 @@ add_sample_info <- function(df) {
         left_join(samples_df, by = "sample")
 }
 cells_df <- add_sample_info(bind_rows(lapply(sample_data, `[[`, "cells")))
-# wells were imaged at different numbers of FOVs, so counts are per FOV; a well
-# without any cell left counts as zero
-count_wells_df <- bind_rows(lapply(sample_data, `[[`, "fovs")) %>%
+# cells per FOV, for every FOV with any segmented object; a FOV without any cell
+# left counts as zero
+count_fovs_df <- bind_rows(lapply(sample_data, `[[`, "fovs")) %>%
     left_join(
         bind_rows(lapply(sample_data, `[[`, "cells")) %>%
-            group_by(sample, well) %>%
+            group_by(sample, well, fov) %>%
             summarise(n_cells = sum(normalized), .groups = "drop"),
-        by = c("sample", "well")
+        by = c("sample", "well", "fov")
     ) %>%
-    mutate(value = coalesce(n_cells, 0L) / n_fovs) %>%
+    mutate(value = coalesce(n_cells, 0L)) %>%
     add_sample_info()
 
 well_values <- function(df, column, summary_function = median) {
@@ -187,6 +191,8 @@ sample_medians <- function(wells) {
         group_by(sample, tumor_type, patient, has_both, marker) %>%
         summarise(value = median(value), n_wells = n(), .groups = "drop")
 }
+# wells were imaged at different numbers of FOVs, so a well's count is its mean per FOV
+count_wells_df <- well_values(count_fovs_df, "value", mean)
 qc_cells_df <- cells_df %>% filter(passes_qc)
 stopifnot(!anyNA(qc_cells_df[c("nuclear_volume", "cell_volume", "neighbors")]))
 count_samples_df <- sample_medians(count_wells_df)
@@ -270,70 +276,62 @@ p_text <- function(shown_panel, test_name) {
 # ======================================================================
 # Plots (A-L)
 # ======================================================================
-count_title <- "Cells per FOV (DMSO wells)"
+count_title <- "Cells per FOV (DMSO)"
 nuclear_title <- "Nuclear volume (µm³, DMSO)"
 cell_title <- "Cell volume (µm³, DMSO)"
 neighbor_title <- "Neighbors per cell (DMSO)"
-marker_shapes <- setNames(c(23, 21), levels(samples_df$marker))
-marker_fills <- setNames(c("#FFD92F", "white"), levels(samples_df$marker))
-marker_scales <- list(
-    scale_shape_manual(values = marker_shapes, name = "Tumor sample median", drop = FALSE),
-    scale_fill_manual(values = marker_fills, name = "Tumor sample median", drop = FALSE),
-    scale_colour_manual(values = tumor_type_palette, guide = "none")
-)
-small_points <- function(df, width) {
-    rasterise(
-        geom_point(
+tumor_type_colours <- scale_colour_manual(values = tumor_type_palette, guide = "none")
+violins <- function(df, smoothing, width = 0.3) {
+    # violin, with every value as a jittered point on top (rasterised: there are many);
+    # the jitter is horizontal only, so the values stay exact. FOVs are far fewer than
+    # cells, so their points are larger
+    few <- nrow(df) < FEW_POINTS
+    list(
+        geom_violin(
             data = df, aes(colour = tumor_type),
-            position = position_jitter(width = width, height = 0, seed = JITTER_SEED),
-            size = 1.5, alpha = 0.6
+            fill = "grey95", scale = "width", linewidth = 0.5, adjust = smoothing
         ),
-        dpi = 600
+        rasterise(
+            geom_point(
+                data = df, aes(colour = tumor_type),
+                position = position_jitter(width = width, height = 0, seed = JITTER_SEED),
+                size = if (few) 1.2 else 0.5, alpha = if (few) 0.6 else 0.3, stroke = 0
+            ),
+            dpi = 600
+        )
     )
 }
 
 height_above <- function(values, log_y) {
     # function of a height above the data, as a fraction of their range (of its log)
+    if (log_y) values <- values[values > 0]
     function(fraction) {
         if (log_y) max(values) * (max(values) / min(values))^fraction else max(values) * (1 + fraction)
     }
 }
 
-by_tumor_type <- function(violin_df, wells, samples, y_title, panel, log_y = FALSE, smoothing = 1) {
-    # violins: violin_df; small points: wells; large points: tumor samples; bracket:
-    # test of cNF vs pNF
-    above <- height_above(c(wells$value, violin_df$value), log_y)
-    p <- ggplot(wells, aes(x = tumor_type, y = value))
-    if (!is.null(violin_df)) {
-        p <- p + geom_violin(
-            data = violin_df, aes(colour = tumor_type),
-            fill = "grey95", scale = "width", linewidth = 0.5, adjust = smoothing
-        )
-    }
+by_tumor_type <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) {
+    # violins: single values (cells or FOVs); bracket: test of cNF vs pNF
+    above <- height_above(values$value, log_y)
     (
-        p
-        + small_points(wells, 0.2)
-        + geom_point(
-            data = samples, aes(shape = marker, fill = marker),
-            position = position_jitter(width = 0.25, height = 0, seed = JITTER_SEED),
-            size = 5, stroke = 1
-        )
+        ggplot(values, aes(x = tumor_type, y = value))
+        + violins(values, smoothing)
         + annotate("segment", x = 1, xend = 2, y = above(0.06), yend = above(0.06))
         + annotate(
             "text", x = 1.5, y = above(0.12), label = p_text(panel, "Wilcoxon"), size = LABEL_SIZE / .pt
         )
-        + marker_scales
+        + tumor_type_colours
         + labs(x = "Tumor type", y = y_title, subtitle = paste0("Kruskal-Wallis, ", p_text(panel, "Kruskal")))
         + theme_manuscript(base_size = base_size)
-        + theme(plot.subtitle = element_text(size = LABEL_SIZE), legend.position = "bottom")
+        + theme(plot.subtitle = element_text(size = LABEL_SIZE), legend.position = "none")
     )
 }
 
-by_sample <- function(violin_df, wells, samples, y_title, log_y = FALSE, smoothing = 1) {
+by_sample <- function(values, y_title, log_y = FALSE, smoothing = 1) {
     # the two samples of the marked patient share a shaded band and a bracket
-    above <- height_above(c(wells$value, violin_df$value), log_y)
-    p <- (
-        ggplot(wells, aes(x = sample, y = value))
+    above <- height_above(values$value, log_y)
+    (
+        ggplot(values, aes(x = sample, y = value))
         + scale_x_discrete(drop = FALSE)
         + annotate(
             "rect", xmin = min(both_x) - 0.5, xmax = max(both_x) + 0.5,
@@ -341,87 +339,68 @@ by_sample <- function(violin_df, wells, samples, y_title, log_y = FALSE, smoothi
             ymin = if (log_y) 0 else -Inf, ymax = Inf,
             fill = "#FFD92F", alpha = 0.25
         )
-    )
-    if (!is.null(violin_df)) {
-        p <- p + geom_violin(
-            data = violin_df, aes(colour = tumor_type),
-            fill = "grey95", scale = "width", linewidth = 0.5, adjust = smoothing
-        )
-    }
-    (
-        p
-        + small_points(wells, 0.15)
-        + geom_point(data = samples, aes(shape = marker, fill = marker), size = 5, stroke = 1)
+        + violins(values, smoothing, width = 0.25)
         + annotate("segment", x = min(both_x) - 0.4, xend = max(both_x) + 0.4, y = above(0.06), yend = above(0.06))
         + annotate(
             "text", x = mean(both_x), y = above(0.12), label = "same patient", size = LABEL_SIZE / .pt
         )
-        + marker_scales
+        + tumor_type_colours
         + labs(x = "Tumor sample", y = y_title)
         + theme_manuscript(base_size = base_size, x_text = "angled")
         + theme(axis.text.x = element_text(
             colour = tumor_type_palette[as.character(samples_df$tumor_type)],
             face = if_else(samples_df$has_both, "bold", "plain")
-        ), legend.position = "bottom")
+        ), legend.position = "none")
     )
 }
 
-within_patient <- function(violin_df, wells, samples, y_title, panel, log_y = FALSE, smoothing = 1) {
+within_patient <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) {
     # the cNF and the pNF of the patient with both; bracket: test on the wells
-    only_both <- function(df) df %>% filter(has_both) %>% mutate(tumor_type = droplevels(tumor_type))
-    above <- height_above(c(only_both(wells)$value, if (!is.null(violin_df)) only_both(violin_df)$value), log_y)
-    p <- ggplot(only_both(wells), aes(x = tumor_type, y = value))
+    values <- values %>% filter(has_both) %>% mutate(tumor_type = droplevels(tumor_type))
+    above <- height_above(values$value, log_y)
+    p <- ggplot(values, aes(x = tumor_type, y = value))
     if (!log_y) p <- p + expand_limits(y = 0)
-    if (!is.null(violin_df)) {
-        p <- p + geom_violin(
-            data = only_both(violin_df), aes(colour = tumor_type),
-            fill = "grey95", scale = "width", linewidth = 0.5, adjust = smoothing
-        )
-    }
     (
         p
-        + small_points(only_both(wells), 0.15)
-        + geom_line(data = only_both(samples), aes(group = patient), linetype = "dashed", linewidth = 0.7)
-        + geom_point(data = only_both(samples), aes(shape = marker, fill = marker), size = 5, stroke = 1)
-        + marker_scales
+        + violins(values, smoothing)
         + annotate("segment", x = 1, xend = 2, y = above(0.06), yend = above(0.06))
         + annotate(
             "text", x = 1.5, y = above(0.12), label = p_text(panel, "Wilcoxon"), size = LABEL_SIZE / .pt
         )
-        + labs(x = paste(both_patients, "tumor"), y = y_title, subtitle = "Same patient, wells")
+        + tumor_type_colours
+        + labs(x = paste(both_patients, "tumor"), y = y_title, subtitle = "Same patient")
         + theme_manuscript(base_size = base_size)
         + theme(
             plot.subtitle = element_text(size = LABEL_SIZE),
             panel.background = element_rect(fill = alpha("#FFD92F", 0.25)),
-            # the legend of the other plots holds here too
             legend.position = "none"
         )
     )
 }
 
-measure_panels <- function(column, wells, samples, y_title, panels, log_y = FALSE, smoothing = 1) {
-    # the three plots of a measure; panels: their letters; column: the single-cell
-    # values for the violins, or NULL
-    cells <- if (!is.null(column)) qc_cells_df %>% mutate(value = .data[[column]])
+measure_panels <- function(values, y_title, panels, log_y = FALSE, smoothing = 1) {
+    # the three plots of a measure; values: one row per cell (or FOV) with a value
+    # column; panels: their letters
     plots <- list(
-        by_tumor_type(cells, wells, samples, y_title, panels[1], log_y, smoothing),
-        by_sample(cells, wells, samples, y_title, log_y, smoothing),
-        within_patient(cells, wells, samples, y_title, panels[3], log_y, smoothing)
+        by_tumor_type(values, y_title, panels[1], log_y, smoothing),
+        by_sample(values, y_title, log_y, smoothing),
+        within_patient(values, y_title, panels[3], log_y, smoothing)
     )
     Map(function(plot, panel) {
         if (log_y) plot <- plot + scale_y_log10(labels = scales::label_comma())
         plot + labs(tag = panel)
     }, plots, panels)
 }
+qc_cell_values <- function(column) qc_cells_df %>% mutate(value = .data[[column]])
 plot_list <- c(
-    measure_panels(NULL, count_wells_df, count_samples_df, count_title, c("A", "B", "C")),
+    measure_panels(count_fovs_df, count_title, c("A", "B", "C"), smoothing = WHOLE_NUMBER_SMOOTHING),
     measure_panels(
-        "neighbors", neighbor_wells_df, neighbor_samples_df, neighbor_title, c("D", "E", "F"),
-        smoothing = NEIGHBOR_SMOOTHING
+        qc_cell_values("neighbors"), neighbor_title, c("D", "E", "F"), smoothing = WHOLE_NUMBER_SMOOTHING
     ),
-    measure_panels("cell_volume", cell_wells_df, cell_samples_df, cell_title, c("G", "H", "I"), log_y = TRUE),
-    measure_panels("nuclear_volume", nuclear_wells_df, nuclear_samples_df, nuclear_title, c("J", "K", "L"))
+    measure_panels(qc_cell_values("cell_volume"), cell_title, c("G", "H", "I"), log_y = TRUE),
+    measure_panels(qc_cell_values("nuclear_volume"), nuclear_title, c("J", "K", "L"))
 )
+
 
 # ======================================================================
 # Montage (M)

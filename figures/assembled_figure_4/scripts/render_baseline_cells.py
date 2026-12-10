@@ -15,8 +15,7 @@
 #    each from another FOV, that pass the quality filters of AGENTS.md (on the z-slice
 #    through the centre of the nucleus), lie in a segmented organoid there, and fit in
 #    a crop. Only the more typical half of the cells is searched. A sample without any
-#    usable cell there is not shown (SARCO219_T2: its typical nuclei have almost no
-#    DNA signal).
+#    usable cell there is not shown.
 # 3. **Least debris.** These FOVs are ordered by the area of bright signal outside the
 #    cell and organoid masks, in the maximum projection of every DEBRIS_SLICE_STEP-th
 #    z-slice. CELLS_PER_TUMOR_TYPE cells are taken in turn from the tumor type's

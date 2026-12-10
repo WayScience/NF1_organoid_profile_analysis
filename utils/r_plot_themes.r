@@ -222,7 +222,6 @@ tumor_type_lookup <- c(
     "NF0037_T1" = "cNF",
     "NF0040_T1" = "Other",
     "NF0055_T1" = "pNF",
-    "SARCO219_T2" = "MPNST",
     "SARCO361_T1" = "MPNST"
 )
 
