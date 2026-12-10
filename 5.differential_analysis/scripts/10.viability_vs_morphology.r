@@ -1,4 +1,4 @@
-packages <- c("dplyr", "ggplot2", "tidyr", "patchwork", "arrow", "coop", "RColorBrewer")
+packages <- c("dplyr", "ggplot2", "tidyr", "patchwork", "arrow", "coop", "RColorBrewer", "ggrepel")
 for (pkg in packages) {
     suppressPackageStartupMessages(
         suppressWarnings(
@@ -15,7 +15,7 @@ source(file.path(git_root, "utils", "r_plot_funcs.r"))
 
 morphology_profile_path <- file.path(
     git_root, "data", "profiles_3D", "all_patients", "3.consensus_profiles",
-    "sc_norm_sc_consensus_profiles.parquet"
+    "sc_norm_consensus_from_fs.parquet"
 )
 viability_log2fc_path <- file.path(
     git_root, "5.differential_analysis", "results", "viability_log2fc.parquet"
@@ -34,7 +34,9 @@ metadata_cols <- c(
 
 morphology_df <- arrow::read_parquet(morphology_profile_path) %>%
     dplyr::filter(!is.na(Metadata_Experiment_Treatment))
-feature_cols <- setdiff(colnames(morphology_df), metadata_cols)
+# every column that is not metadata is a feature (the profiles carry more metadata columns
+# than metadata_cols, e.g. Metadata_Experiment_ViabilityPercentage)
+feature_cols <- grep("^Metadata_", colnames(morphology_df), value = TRUE, invert = TRUE)
 head(morphology_df)
 
 compute_patient_cosine <- function(patient_df) {
@@ -87,6 +89,32 @@ local_patient_palette <- c(patient_palette, NF0037_T1_CQ1 = patient_palette[["NF
 # space, so match palette names to the data instead of changing the data.
 local_moa_palette <- setNames(custom_MOA_palette, gsub("\n", " ", names(custom_MOA_palette)))
 
+# factor() turns a value missing from its levels into NA, which would erase that identifier
+# from the saved results: stop instead, so a missing palette entry is added, not hidden.
+check_palette_levels <- function(values, levels, column) {
+    unmapped <- setdiff(unique(na.omit(as.character(values))), levels)
+    if (length(unmapped) > 0) {
+        stop(column, " values without a palette entry: ", paste(unmapped, collapse = ", "))
+    }
+}
+check_palette_levels(
+    response_df$Metadata_Biology_PatientTumor,
+    intersect(names(local_patient_palette), names(local_tumor_type_lookup)),
+    "Metadata_Biology_PatientTumor"
+)
+check_palette_levels(
+    local_tumor_type_lookup[response_df$Metadata_Biology_PatientTumor],
+    names(tumor_type_palette),
+    "Metadata_Biology_TumorType"
+)
+check_palette_levels(
+    response_df$Metadata_Experiment_Treatment, names(custom_treatment_palette),
+    "Metadata_Experiment_Treatment"
+)
+check_palette_levels(
+    response_df$Metadata_Experiment_Target, names(local_moa_palette), "Metadata_Experiment_Target"
+)
+
 response_df <- response_df %>%
     dplyr::mutate(
         Metadata_Biology_TumorType = local_tumor_type_lookup[Metadata_Biology_PatientTumor],
@@ -107,16 +135,32 @@ response_df <- response_df %>%
 arrow::write_parquet(
     response_df, file.path(results_dir, "morphology_viability_cosine_similarity.parquet")
 )
-response_df
 
 width <- 8
 height <- 6
 dims <- set_plot_size(width, height)
 
+# Labeled on every page: the 5 treatments with the largest viability drop (most negative
+# viability log2FC) overall, and the 5 MEK1/2 inhibitor treatments with the largest drop
+plot_data <- response_df %>% dplyr::filter(!is.na(viability_log2fc))
+label_data <- dplyr::bind_rows(
+    plot_data %>% dplyr::slice_min(viability_log2fc, n = 5, with_ties = FALSE),
+    plot_data %>%
+        dplyr::filter(Metadata_Experiment_Target == "MEK1/2 inhibitor") %>%
+        dplyr::slice_min(viability_log2fc, n = 5, with_ties = FALSE)
+) %>%
+    dplyr::distinct() %>%
+    dplyr::mutate(
+        label = paste0(
+            Metadata_Experiment_Treatment, " ", Metadata_Experiment_Dose, " ",
+            Metadata_Experiment_Unit, "\n", Metadata_Biology_PatientTumor
+        )
+    )
+
 plot_morphology_vs_viability <- function(color_by, palette, legend_title, plot_title) {
     #' Same morphology-cosine-similarity-vs-viability-log2FC scatter,
-    #' recolored by a different grouping variable each call.
-    plot_data <- response_df %>% dplyr::filter(!is.na(viability_log2fc))
+    #' recolored by a different grouping variable each call, with the
+    #' treatments of label_data labeled by name.
     (
         ggplot(
             plot_data,
@@ -124,6 +168,15 @@ plot_morphology_vs_viability <- function(color_by, palette, legend_title, plot_t
         )
         + geom_hline(yintercept = 0, linetype = "dashed", color = "grey50")
         + geom_point(alpha = 0.7, size = 2)
+        + ggrepel::geom_text_repel(
+            data = label_data,
+            aes(label = label),
+            color = "black",
+            size = 3,
+            min.segment.length = 0,
+            max.overlaps = Inf,
+            show.legend = FALSE
+        )
         + scale_color_manual(values = palette, name = legend_title, drop = TRUE, na.translate = FALSE)
         + labs(
             x = "Morphology cosine similarity to DMSO",
