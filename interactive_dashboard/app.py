@@ -22,6 +22,11 @@ from sections import (  # noqa: F401 -- VIABILITY_SECTIONS kept for the commente
     OVERVIEW_SECTIONS,
     VIABILITY_SECTIONS,
 )
+from technical_sections import (
+    PLATE_LAYOUT_SECTIONS,
+    TREATMENT_PREDICTION_SECTIONS,
+    TWO_D_VS_THREE_D_SECTIONS,
+)
 
 pio.templates.default = "plotly_white"
 st.set_page_config(page_title="NF1 organoid profile data viewer", layout="wide")
@@ -50,6 +55,9 @@ TECHNICAL_MODULES = {
     # this tab by uncommenting the line below.
     # "Viability prediction": VIABILITY_SECTIONS,
     "QC checks": DIFFERENTIAL_QC_SECTIONS,
+    "2D vs 3D": TWO_D_VS_THREE_D_SECTIONS,
+    "Plate layout QC": PLATE_LAYOUT_SECTIONS,
+    "Treatment prediction": TREATMENT_PREDICTION_SECTIONS,
 }
 
 

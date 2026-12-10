@@ -77,6 +77,27 @@ MODULE_BACKGROUND = {
         "doesn't drive the morphology comparisons, and that each well's profile "
         "still looks like DMSO when it should."
     ),
+    "2D vs 3D": (
+        "How much do 2D images (a single slice or a maximum projection of the "
+        "stack) and full 3D profiles agree, and which one separates treatments "
+        "better? We correlate matched 2D and 3D features, compare replicate "
+        "retrieval (mAP) and cosine distance within and across patients, "
+        "measure each feature's Shannon entropy, test patient batch effects "
+        "in DMSO with kBET, and link 2D and 3D profiles with sparse CCA.\n"
+        + PROFILE_GLOSSARY
+    ),
+    "Plate layout QC": (
+        "Does a well's position on the plate, or a cell's depth in the image "
+        "stack, drive the profiles? We map PCA components and cell counts "
+        "onto the 96-well layout and plot components against cell depth. "
+        "These plots reuse the EDA PCA embeddings and cell counts."
+    ),
+    "Treatment prediction": (
+        "Can a classifier tell treatments apart from single-cell 3D profiles? "
+        "A per-patient binary model (DMSO vs Staurosporine) scores every "
+        "treatment for a cytotoxic-like profile, and two multiclass models "
+        "predict the treatment + dose and the drug target / MOA."
+    ),
 }
 
 SECTION_BACKGROUND = {
@@ -111,7 +132,7 @@ SECTION_BACKGROUND = {
         "and consensus profiles for 2D and 3D. PCA "
         "(Principal Component Analysis) finds the few main patterns that explain "
         "most of the variation across many measurements. Columns "
-        "`PC0…PCn` are a sample's score on each of these patterns; the caption and "
+        "`PC0…PCn` are a sample's score on each of these patterns; the axis titles and "
         "scree plot show how much of the total variation each pattern captures. "
         "Use the X/Y component selectors to move between patterns."
     ),
@@ -291,6 +312,81 @@ SECTION_BACKGROUND = {
         "depends on tumor type. Below, the feature categories (Texture, "
         "Granularity, Intensity, ...) of the significant features."
     ),
+    "Area & volume": (
+        "Distributions of 2D cell / organoid area and 3D volume per treatment, "
+        "to check how 2D and 3D size measurements compare."
+    ),
+    "mAP vs positive controls": (
+        "Inter-patient mean average precision (mAP) of each treatment-dose with "
+        "different reference groups. A treatment near DMSO has low mAP against "
+        "DMSO; a cytotoxic treatment scores close to the positive control."
+    ),
+    "Variance decomposition": (
+        "For each fitted linear model, the share of the feature's variance each "
+        "term explains, plus the residual. Also: residual diagnostics, the "
+        "terms that beat the residual, and the top models."
+    ),
+    "Variate classes & clustermap": (
+        "Features grouped by which class of model terms (treatment, biological, "
+        "technical, ...) they are hits for. The clustermap shows log1p class "
+        "counts (or fractions) per patient | treatment, column min-max scaled "
+        "and ward-clustered, as in the R figure."
+    ),
+    "Exploration figures": (
+        "The 'needles in the haystack' exploration of the linear models. Pick a "
+        "figure, then one of the tables behind it, and plot it with the "
+        "explorer controls."
+    ),
+    "2D vs 3D feature correlation": (
+        "Pearson correlation between every 2D feature and every 3D feature over "
+        "matched wells (one aggregate profile per patient-well)."
+    ),
+    "mAP & cosine distance": (
+        "Replicate retrieval (mAP) and cosine distance of each treatment-dose "
+        "against DMSO, within a patient (intra) and across patients (inter). "
+        "Points above the red line have p < 0.05."
+    ),
+    "Shannon entropy": (
+        "Entropy of each feature's value distribution. Higher entropy means "
+        "the feature takes a wider spread of values."
+    ),
+    "kBET batch effect": (
+        "kBET on DMSO wells, with patient as the batch. The observed rejection "
+        "rate far above the expected one means patients separate strongly."
+    ),
+    "Sparse CCA": (
+        "Sparse canonical correlation analysis between matched 2D and 3D "
+        "profiles: the first canonical score of each side, and the features "
+        "with non-zero loadings."
+    ),
+    "PCs per well": (
+        "The mean of a PCA component per well. A row, column or edge pattern "
+        "points to a plate effect rather than a treatment effect."
+    ),
+    "PCs vs Z depth": (
+        "PCA component against the cell's center Z position in the stack. A "
+        "strong trend means depth in the organoid drives the profile."
+    ),
+    "Counts per well": (
+        "3D cell and organoid counts per well. Low-count wells give noisier profiles."
+    ),
+    "Binary control classifier": (
+        "One MLP per patient learns DMSO vs Staurosporine. Its training curves "
+        "and precision-recall curves come first; then the model scores every "
+        "cell of every treatment for a Staurosporine-like (cytotoxic) profile."
+    ),
+    "Treatment + dose classifier": (
+        "One multiclass MLP predicts the treatment and dose of each cell. "
+        "The confusion matrix rows are the true class."
+    ),
+    "Target / MOA classifier": (
+        "One multiclass MLP predicts the drug target / MOA of each cell, on the "
+        "train and test splits."
+    ),
+    "All model tables": (
+        "Every table in the treatment-prediction results, for any view the "
+        "sections above don't draw."
+    ),
 }
 
 SUBPANEL_BACKGROUND = {
@@ -341,6 +437,34 @@ SUBPANEL_BACKGROUND = {
         "**Per patient.** One point per patient for the chosen feature and "
         "comparison. A large mean that comes from one or two patients is weaker "
         "evidence than a consistent sign across patients."
+    ),
+    "eda_map_scatter": (
+        "**DMSO vs positive control.** One point per treatment-dose. The x axis "
+        "is its mAP against DMSO, the y axis its mAP against the positive "
+        "control. The red line is x = y."
+    ),
+    "eda_map_heatmap": (
+        "**Query vs reference.** Every treatment-dose takes a turn as the "
+        "reference. Grey cells are missing pairs."
+    ),
+    "lm_variate_clustermap": (
+        "**Clustermap.** Rows and columns use the saved ward orders from the "
+        "calculation notebook when they exist."
+    ),
+    "map_2d3d": (
+        "**One profile type.** Intra-patient plots get one panel per patient."
+    ),
+    "map_2d3d_compare": (
+        "**2D vs 3D.** The same treatment-dose (and patient, for intra) on both "
+        "axes. Points above the red x = y line score higher in 3D."
+    ),
+    "binary_inference": (
+        "**Inference.** Per cell. The dashed line is P = 0.5. Use the subset "
+        "controls to narrow to a patient or dose."
+    ),
+    "confusion_matrix": (
+        "**Confusion matrix.** Rows are the true class, columns the predicted "
+        "class. Row fraction shows per-class recall on the diagonal."
     ),
 }
 

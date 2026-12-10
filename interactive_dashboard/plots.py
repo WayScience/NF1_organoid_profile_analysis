@@ -16,7 +16,8 @@ from scipy.spatial.distance import pdist, squareform
 NONE = "(none)"
 MAX_FACETS = 30
 CONTINUOUS_MIN_UNIQUE = 12
-PNG_DPI = 600
+PNG_DPI_OPTIONS = (200, 300, 400, 500, 600)
+PNG_DPI_DEFAULT = 300
 CSS_DPI = 96  # plotly lays figures out at 96 px per inch
 PLOT_KINDS = ["scatter", "box", "violin", "histogram", "bar", "heatmap"]
 FONT_SIZE = 16
@@ -132,22 +133,32 @@ def _install_chrome_for_kaleido() -> None:
 
 
 def png_download(fig: go.Figure, key: str, filename: str) -> None:
-    """Render a 600 dpi PNG on demand (only PNG is offered, per project convention)."""
-    if not st.button("Prepare PNG (600 dpi)", key=f"{key}_png_prep"):
+    """Render a PNG on demand at the chosen dpi (only PNG is offered, per project
+    convention)."""
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        dpi = st.selectbox(
+            "PNG dpi",
+            PNG_DPI_OPTIONS,
+            index=PNG_DPI_OPTIONS.index(PNG_DPI_DEFAULT),
+            key=f"{key}_png_dpi",
+            width=120,
+        )
+        prepare = st.button("Prepare PNG", key=f"{key}_png_prep")
+    if not prepare:
         return
     width = int(fig.layout.width or 1000)
     height = int(fig.layout.height or 700)
     try:
         with st.spinner("Rendering PNG..."):
             png = fig.to_image(
-                format="png", width=width, height=height, scale=PNG_DPI / CSS_DPI
+                format="png", width=width, height=height, scale=dpi / CSS_DPI
             )
     except Exception as first_err:  # most likely: kaleido has no Chrome yet
         try:
             with st.spinner("First PNG export: installing Chrome for Kaleido..."):
                 _install_chrome_for_kaleido()
                 png = fig.to_image(
-                    format="png", width=width, height=height, scale=PNG_DPI / CSS_DPI
+                    format="png", width=width, height=height, scale=dpi / CSS_DPI
                 )
         except Exception as retry_err:
             st.error(
@@ -158,7 +169,7 @@ def png_download(fig: go.Figure, key: str, filename: str) -> None:
     st.download_button(
         "Download PNG",
         png,
-        file_name=f"{filename}.png",
+        file_name=f"{filename}_{dpi}dpi.png",
         mime="image/png",
         key=f"{key}_png_dl",
     )
@@ -181,6 +192,7 @@ def explorer(
     height: int = 650,
     free_facet_axes: bool = False,
     lock_xy: bool = False,
+    labels: dict[str, str] | None = None,
 ) -> go.Figure | None:
     """Interactive plot with plot-type, axis, color, facet and subset controls.
 
@@ -200,6 +212,7 @@ def explorer(
         picker (PCA), letting X/Y range over every raw column -- including
         per-cell QC flags and pixel coordinates that leak through from the
         upstream profiles -- is more confusing than useful.
+    labels : display names for columns (axis titles, legend, hover).
     """
     kinds = kinds or PLOT_KINDS
     defaults = defaults or {}
@@ -295,7 +308,10 @@ def explorer(
         plot_df[color] = plot_df[color].astype(str)
 
     common = dict(
-        color=color, facet_col=facet, facet_col_wrap=facet_wrap if facet else 0
+        color=color,
+        facet_col=facet,
+        facet_col_wrap=facet_wrap if facet else 0,
+        labels=labels or {},
     )
     common.update(_palette_kwargs(plot_df, x, color, facet, shape))
     if not facet:
@@ -435,6 +451,7 @@ def _build(
             nbinsx=nbins,
             nbinsy=nbins,
             color_continuous_scale="Viridis",
+            labels=common["labels"],
         )
     raise ValueError(f"unknown plot type {kind}")
 
@@ -1038,6 +1055,207 @@ def platemap_heatmap(
         height=max(320, 70 * len(rows) + 80),
     )
     return fig
+
+
+def split_treatment_dose(
+    df: pd.DataFrame, col: str = "Metadata_treatment_dose"
+) -> pd.DataFrame:
+    """``Binimetinib_10`` -> ``treatment`` / ``dose`` columns (R's split_treatment_dose)."""
+    if df.empty:
+        return df.assign(treatment=pd.Series(dtype=str), dose=pd.Series(dtype=str))
+    # rpartition yields 3 columns even for values without "_"
+    head, sep, tail = (df[col].astype(str).str.rpartition("_")[i] for i in range(3))
+    return df.assign(
+        treatment=head.where(sep == "_", tail), dose=tail.where(sep == "_", "NA")
+    )
+
+
+PLATE_ROWS = list("ABCDEFGH")
+PLATE_COLUMNS = list(range(1, 13))
+_WELL_RE = r"^\s*([A-Ha-h])0*(\d{1,2})\s*$"
+
+
+def split_wells(wells: pd.Series) -> pd.DataFrame:
+    """``A1`` / ``A01`` / ``a01`` well ids -> ``plate_row`` (A-H) and
+    ``plate_column`` (1-12) columns; ids that don't parse become NaN."""
+    parts = wells.astype(str).str.extract(_WELL_RE)
+    return pd.DataFrame(
+        {
+            "plate_row": parts[0].str.upper(),
+            "plate_column": pd.to_numeric(parts[1], errors="coerce"),
+        },
+        index=wells.index,
+    )
+
+
+def _plate_grid(df: pd.DataFrame, well_col: str, value_col: str) -> np.ndarray:
+    """8 x 12 grid of the mean ``value_col`` per well (NaN for empty wells)."""
+    pos = split_wells(df[well_col])
+    grid = (
+        df.assign(**pos)
+        .dropna(subset=["plate_row", "plate_column"])
+        .pivot_table(
+            index="plate_row",
+            columns="plate_column",
+            values=value_col,
+            aggfunc="mean",
+        )
+        .reindex(index=PLATE_ROWS, columns=PLATE_COLUMNS)
+    )
+    return grid.to_numpy(dtype=float)
+
+
+def well_plate_heatmap(
+    df: pd.DataFrame,
+    well_col: str,
+    value_col: str,
+    title: str = "",
+    colorbar_title: str | None = None,
+    colorscale="Viridis",
+    zmid: float | None = None,
+    panel_col: str | None = None,
+    n_cols: int = 3,
+) -> go.Figure:
+    """96-well plate view of the per-well mean of ``value_col`` (row A at the
+    top, like ``platetools::raw_map``). With ``panel_col``, one plate per
+    value of that column (e.g. one per patient), all on a shared color scale."""
+    panels = (
+        sorted(df[panel_col].dropna().astype(str).unique(), key=_natural_key)
+        if panel_col
+        else [None]
+    )
+    grids = [
+        _plate_grid(
+            df if p is None else df[df[panel_col].astype(str) == p],
+            well_col,
+            value_col,
+        )
+        for p in panels
+    ]
+    finite = np.concatenate([g[np.isfinite(g)] for g in grids] or [np.array([])])
+    zmin, zmax = (
+        (float(finite.min()), float(finite.max())) if finite.size else (None, None)
+    )
+    if zmid is not None and finite.size:
+        half = max(abs(zmax - zmid), abs(zmid - zmin))
+        zmin, zmax = zmid - half, zmid + half
+    n_cols = min(n_cols, len(panels))
+    n_rows = -(-len(panels) // n_cols)
+    fig = make_subplots(
+        rows=n_rows,
+        cols=n_cols,
+        subplot_titles=[p for p in panels] if panel_col else None,
+        horizontal_spacing=0.05,
+        vertical_spacing=0.12 if n_rows > 1 else 0.05,
+    )
+    for k, grid in enumerate(grids):
+        r, c = divmod(k, n_cols)
+        fig.add_trace(
+            go.Heatmap(
+                z=grid,
+                x=[str(c) for c in PLATE_COLUMNS],
+                y=PLATE_ROWS,
+                colorscale=colorscale,
+                zmin=zmin,
+                zmax=zmax,
+                showscale=k == 0,
+                colorbar=dict(title=colorbar_title or value_col),
+                xgap=2,
+                ygap=2,
+                hovertemplate="%{y}%{x}<br>%{z:.3g}<extra></extra>",
+            ),
+            row=r + 1,
+            col=c + 1,
+        )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_xaxes(side="top")
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        plot_bgcolor="#d9d9d9",
+        height=max(340, 300 * n_rows + 60),
+    )
+    return fig
+
+
+def matrix_heatmap(
+    matrix: pd.DataFrame,
+    title: str = "",
+    colorbar_title: str = "",
+    colorscale="Viridis",
+    zmid: float | None = None,
+    show_values: bool = False,
+) -> go.Figure:
+    """Plain labelled heatmap of a (rows x columns) numeric DataFrame."""
+    fig = go.Figure(
+        go.Heatmap(
+            z=matrix.to_numpy(dtype=float),
+            x=[str(c) for c in matrix.columns],
+            y=[str(i) for i in matrix.index],
+            colorscale=colorscale,
+            zmid=zmid,
+            colorbar=dict(title=colorbar_title),
+            texttemplate="%{z:.2f}" if show_values else None,
+            hovertemplate="%{y}<br>%{x}<br>%{z:.3g}<extra></extra>",
+        )
+    )
+    fig.update_yaxes(autorange="reversed")
+    fig.update_xaxes(tickangle=-45)
+    fig.update_layout(
+        title=title,
+        template="plotly_white",
+        plot_bgcolor="#d9d9d9",
+        height=max(420, min(2400, 16 * len(matrix) + 220)),
+    )
+    return fig
+
+
+def cluster_order(values: np.ndarray, method: str = "average") -> list[int]:
+    """Hierarchical-clustering leaf order of the rows of ``values`` (NaN -> 0),
+    or the original order when there are too few rows to cluster."""
+    n = values.shape[0]
+    if n < 3:
+        return list(range(n))
+    try:
+        return leaves_list(linkage(np.nan_to_num(values), method=method)).tolist()
+    except Exception:
+        return list(range(n))
+
+
+def auto_defaults(df: pd.DataFrame) -> dict:
+    """Reasonable explorer defaults for a table we know nothing about: a
+    scatter of the first two numeric columns, or a bar / histogram of the
+    first numeric one, colored by the first low-cardinality text column."""
+    numeric = [
+        c
+        for c in numeric_columns(df)
+        if not c.lower().endswith(("index", "_id", "rank"))
+    ] or numeric_columns(df)
+    text = [
+        c
+        for c in df.columns
+        if c not in numeric
+        and not pd.api.types.is_list_like(df[c].iloc[0] if len(df) else None)
+    ]
+    low_card = [c for c in text if 1 < df[c].nunique() <= 30]
+    many = [c for c in text if df[c].nunique() > 1]
+    if len(numeric) >= 2:
+        return {
+            "kind": "scatter",
+            "x": numeric[0],
+            "y": numeric[1],
+            "color": low_card[0] if low_card else None,
+        }
+    if numeric and many:
+        return {
+            "kind": "bar",
+            "x": many[0],
+            "y": numeric[0],
+            "color": next((c for c in low_card if c != many[0]), None),
+        }
+    if numeric:
+        return {"kind": "histogram", "x": numeric[0]}
+    return {}
 
 
 def correlation_heatmap(
