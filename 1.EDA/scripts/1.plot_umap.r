@@ -701,6 +701,17 @@ patient_specific_3D_scfs <- arrow::read_parquet(
   file.path(umap_results_dir, "patient_specific", "patient_specific_3D_scfs_umap.parquet")
 )
 
+# Patients whose per-patient profiles are missing are skipped by 0.generate_umap, so
+# plot only the patients each per-patient file holds
+individual_patients_2D <- intersect(
+  individual_patients_2D, unique(patient_specific_2D_maxproj_scfs$Metadata_Biology_PatientTumor)
+)
+individual_patients_3D <- unique(patient_specific_3D_scfs$Metadata_Biology_PatientTumor)
+skipped_patients <- setdiff(individual_patients, individual_patients_3D)
+if (length(skipped_patients) > 0) {
+  message("No per-patient 3D UMAP for: ", paste(skipped_patients, collapse = ", "))
+}
+
 plots_2D_maxproj <- list()
 plots_2D_midslice <- list()
 plots_3D <- list()
@@ -738,7 +749,9 @@ for (patient in individual_patients) {
     )
   }
 
-  # 3D per-patient data is fully populated for every patient (including NF0037_T1)
+  if (!patient %in% individual_patients_3D) {
+    next
+  }
   plots_3D[[patient]] <- plot_umap(
     data = patient_specific_3D_scfs %>% filter(Metadata_Biology_PatientTumor == patient),
     color_by = "Metadata_Experiment_Treatment",

@@ -62,6 +62,8 @@ df <- arrow::read_parquet(consensus_path)
 # NF0037_T1_CQ1 is a separate analysis; samples without a treatment are an incomplete
 # metadata join, not a condition (both as in 19.plot_profile_heatmaps.r)
 df <- df[df$Metadata_Biology_PatientTumor != "NF0037_T1_CQ1" & !is.na(df$Metadata_Experiment_Treatment), ]
+# TEMPORARY: patients left out of Figure 3 for now; remove to restore them
+df <- df[!df$Metadata_Biology_PatientTumor %in% c("SARCO219_T2"), ]
 metadata_columns <- grep("^Metadata_", colnames(df), value = TRUE)
 feature_columns <- setdiff(colnames(df), metadata_columns)
 feature_columns <- feature_columns[!vapply(df[feature_columns], function(x) all(is.na(x)), logical(1))]
@@ -161,8 +163,11 @@ na_safe_dist <- function(m) {
     stats::dist(m)
 }
 
-draw_profiles <- function(show_names = FALSE, cluster = TRUE, ...) {
-    #' Heatmap of the consensus profiles; `...` sets how the samples are arranged.
+draw_profiles <- function(show_names = FALSE, cluster = TRUE, cluster_rows = cluster,
+                          cluster_columns = cluster, ...) {
+    #' Heatmap of the consensus profiles; `cluster_rows` and `cluster_columns` override
+    #' `cluster` for the features and the samples (`cluster_columns` may also be a
+    #' clustering function), and `...` sets how the samples are arranged.
     Heatmap(
         mat,
         col = value_col_fun,
@@ -170,8 +175,8 @@ draw_profiles <- function(show_names = FALSE, cluster = TRUE, ...) {
         na_col = "grey80",
         show_row_names = FALSE,
         show_column_names = FALSE,
-        cluster_rows = cluster,
-        cluster_columns = cluster,
+        cluster_rows = cluster_rows,
+        cluster_columns = cluster_columns,
         clustering_distance_rows = na_safe_dist,
         clustering_distance_columns = na_safe_dist,
         row_dend_width = unit(12, "mm"),
@@ -302,5 +307,73 @@ for (i in seq_along(individual_heatmaps)) {
     pages[[i]] <- draw_individual_page(i, page_legends, legend_height)
     page_heights[i] <- TITLE_HEIGHT + individual_heights[[i]] + legend_height + 0.2
 }
-save_plots_pdf(pages, individual_plots_path, width = page_widths, height = page_heights)
 
+
+# patients ordered by tumor type, then name; each patient is a slice of its own
+patient_levels <- unname(patient_labels[order(
+    match(tumor_type_lookup[patients], names(tumor_type_palette)), patients
+)])
+patient_split <- factor(metadata$patient_label, levels = patient_levels)
+# gaps between slices: wider where the tumor type changes
+slice_tumor_types <- tumor_type_lookup[names(patient_labels)[match(patient_levels, patient_labels)]]
+slice_tumor_types <- slice_tumor_types[patient_levels %in% metadata$patient_label]
+patient_gaps <- unit(ifelse(head(slice_tumor_types, -1) != tail(slice_tumor_types, -1), 4, 0.8), "mm")
+
+# a unique name per sample, so the clustering of a slice can find each sample's drug
+sample_ids <- paste0("sample_", seq_len(ncol(mat)))
+colnames(mat) <- sample_ids
+sample_treatment <- setNames(metadata$Metadata_Experiment_Treatment, sample_ids)
+cluster_within_treatment <- function(m) {
+    #' Clusters the drugs of one patient on their means, keeping each drug's samples
+    #' together. ComplexHeatmap passes the slice with the samples as rows.
+    cluster_within_group(t(m), sample_treatment[rownames(m)])
+}
+
+draw_patient_drug <- function(cluster_features, ...) {
+    #' Samples clustered by patient and drug; features clustered or in name order.
+    draw_profiles(
+        show_names = TRUE, cluster_rows = cluster_features,
+        cluster_columns = cluster_within_treatment, column_split = patient_split,
+        cluster_column_slices = FALSE, column_title_rot = 90, column_gap = patient_gaps, ...
+    )
+}
+patient_heatmaps <- list(
+    `Clustered by patient and drug` = draw_patient_drug(cluster_features = TRUE),
+    `Clustered by patient and drug, features unclustered` = draw_patient_drug(
+        cluster_features = FALSE, row_order = order(feature_columns)
+    )
+)
+
+# Individual plots, continued: the two heatmaps after the three of the panel, each on a page
+# of its own, with the legends wrapped to the page width
+PATIENT_PAGE_WIDTH <- 16
+patient_heights <- drawn_heights(patient_heatmaps)
+patient_legends <- pack_legends(max_width = unit(PATIENT_PAGE_WIDTH - 0.4, "inches"), row_gap = unit(5, "mm"))
+patient_legend_height <- convertHeight(
+    ComplexHeatmap:::height(patient_legends), "inches", valueOnly = TRUE
+) + 0.3
+draw_patient_page <- function(i) {
+    # evaluated now: the page is drawn after the loop has moved on
+    force(i)
+    function() {
+        pushViewport(viewport(layout = grid.layout(
+            nrow = 3, ncol = 1,
+            heights = unit(c(TITLE_HEIGHT, patient_heights[[i]], patient_legend_height), "inches")
+        )))
+        pushViewport(viewport(layout.pos.row = 1))
+        draw_title(names(patient_heatmaps)[i], "")
+        popViewport()
+        pushViewport(viewport(layout.pos.row = 2))
+        draw(patient_heatmaps[[i]], newpage = FALSE)
+        popViewport()
+        pushViewport(viewport(layout.pos.row = 3))
+        draw(patient_legends)
+        popViewport(2)
+    }
+}
+save_plots_pdf(
+    c(pages, lapply(seq_along(patient_heatmaps), draw_patient_page)),
+    individual_plots_path,
+    width = c(page_widths, rep(PATIENT_PAGE_WIDTH, length(patient_heatmaps))),
+    height = c(page_heights, TITLE_HEIGHT + unlist(patient_heights) + patient_legend_height + 0.2)
+)

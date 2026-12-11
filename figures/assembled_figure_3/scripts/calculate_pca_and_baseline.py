@@ -27,7 +27,6 @@ from statsmodels.stats.multitest import multipletests
 
 root_dir, in_notebook = init_notebook()
 
-
 # ## Paths and settings
 
 # In[ ]:
@@ -61,6 +60,8 @@ CELL_KEYS = [PATIENT, "Metadata_Experiment_WellFOV", "Metadata_Object_ObjectID"]
 DEBRIS_FLAG = "Metadata_cqc_debris"
 # a separate analysis, excluded everywhere (as in 1.EDA)
 EXCLUDED_PATIENT = "NF0037_T1_CQ1"
+# TEMPORARY: patients left out of every Figure 3 result for now; remove to restore them
+TEMPORARILY_DROPPED = ["SARCO219_T2"]
 N_COMPONENTS = 10
 # single cells: scaled feature values are limited to this many SD, because a few cells have
 # values of hundreds of SD that would otherwise define components
@@ -73,7 +74,6 @@ UMAP_SETTINGS = {
     "repulsion_strength": 2,
 }
 SEED = 0
-
 
 # ## Load the cells that passed QC
 
@@ -88,6 +88,7 @@ if DEBRIS_FLAG not in cells.columns:
     )
 feature_columns = [c for c in cells.columns if not c.startswith("Metadata_")]
 cells = cells[cells[PATIENT] != EXCLUDED_PATIENT]
+cells = cells[~cells[PATIENT].isin(TEMPORARILY_DROPPED)]  # TEMPORARY drop
 sc_features = cells[CELL_KEYS + feature_columns].dropna(subset=feature_columns)
 cells = cells[CELL_KEYS + [TUMOR_TYPE, TREATMENT, DEBRIS_FLAG]]
 if cells.duplicated(CELL_KEYS).any():
@@ -97,7 +98,6 @@ tumor_types = cells.drop_duplicates(PATIENT).set_index(PATIENT)[TUMOR_TYPE]
 # patients whose cells have no debris flag were never filtered
 unfiltered = cells.groupby(PATIENT)[DEBRIS_FLAG].apply(lambda flag: flag.isna().all())
 print("Patients without the debris filter:", list(unfiltered[unfiltered].index))
-
 
 # ## Helpers
 # `nested_variance` gives the nested variance components of every column (used for the baseline features): between tumor types, between patients of one tumor type, and within patients. Raw sums of squares would favour the patient level by chance, because it has more groups than the tumor-type level. The components (method of moments, negative estimates set to zero) correct for the number of groups and samples.
@@ -166,6 +166,7 @@ consensus = pd.read_parquet(consensus_path)
 consensus = consensus[
     (consensus[PATIENT] != EXCLUDED_PATIENT) & consensus[TREATMENT].notna()
 ].dropna(subset=feature_columns)
+consensus = consensus[~consensus[PATIENT].isin(TEMPORARILY_DROPPED)]  # TEMPORARY drop
 
 consensus_scores, consensus_drivers = run_pca(
     "consensus", StandardScaler().fit_transform(consensus[feature_columns])
@@ -181,7 +182,6 @@ pca_scores = pd.concat(
 )
 pca_scores[TUMOR_TYPE] = pca_scores[PATIENT].map(tumor_types)
 pca_scores.to_parquet(pca_scores_path, index=False)
-
 
 # ## Baseline: DMSO well medians of the features before normalization
 # The well is the replicate: each well is the median of its cells, then each feature is z-scored across all DMSO wells so that features share one scale.
@@ -231,7 +231,6 @@ patient_means = wells.groupby(level=PATIENT).mean()
     .to_parquet(baseline_patient_means_path, index=False)
 )
 
-
 # ## Baseline variance components
 # For each feature: between tumor types, between patients of one tumor type, and between wells of one patient. The between-tumor-type share ranks the features of the top block of the baseline heatmap.
 
@@ -246,7 +245,6 @@ variance.rename_axis("feature").reset_index().to_parquet(
 )
 print(variance.median().round(3))
 
-
 # ## PCA of the DMSO wells
 # The wells are from before normalization, so this PCA shows what separates untreated organoids.
 
@@ -259,7 +257,6 @@ baseline_scores = pd.concat(
 )
 baseline_scores[TUMOR_TYPE] = baseline_scores[PATIENT].map(tumor_types)
 baseline_scores.to_parquet(baseline_pca_scores_path, index=False)
-
 
 # ## UMAP of the DMSO cells
 # One UMAP of the untreated cells only, from the features before normalization, so that it shows how patients and tumor types differ at baseline. Features are scaled over all DMSO cells and limited to `SC_CLIP_SD`, as for the PCA of the single cells.
@@ -277,7 +274,6 @@ dmso_umap[["UMAP1", "UMAP2"]] = dmso_embedding
 dmso_umap[TUMOR_TYPE] = dmso_umap[PATIENT].map(tumor_types)
 dmso_umap.to_parquet(dmso_umap_path, index=False)
 print(f"{len(dmso_umap)} of {len(raw_dmso)} DMSO cells in the UMAP")
-
 
 # ## PCA of the single cells
 # All treatments. The scores place the crops of panel D.
@@ -299,7 +295,6 @@ pd.concat([consensus_drivers, baseline_drivers, sc_drivers]).to_parquet(
     pca_drivers_path, index=False
 )
 
-
 # ## Baseline differences between the patients of each tumor type
 # For each tumor type and feature: a Kruskal-Wallis test between its patients (wells as replicates, Benjamini-Hochberg corrected over all features and tumor types) and the largest difference between two patient means, in SD.
 
@@ -309,6 +304,9 @@ pd.concat([consensus_drivers, baseline_drivers, sc_drivers]).to_parquet(
 within_type = []
 for tumor_type in sorted(tumor_types.unique()):
     patients = sorted(tumor_types.index[tumor_types == tumor_type])
+    if len(patients) < 2:  # patients cannot differ within a tumor type of one patient
+        print(f"{tumor_type}: one patient, no within-tumor-type test")
+        continue
     groups = [wells.xs(patient, level=PATIENT).to_numpy() for patient in patients]
     # a feature with one value in all wells of the tumor type cannot differ: p = 1
     varies = np.ptp(np.vstack(groups), axis=0) > 0

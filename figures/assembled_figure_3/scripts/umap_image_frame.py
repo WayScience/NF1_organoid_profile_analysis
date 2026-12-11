@@ -72,7 +72,6 @@ results_dir = root_dir / "figures" / "assembled_figure_3" / "results"
 sc_pca_scores_path = results_dir / "sc_pca_scores.parquet"
 pca_drivers_path = results_dir / "pca_drivers.parquet"
 
-
 # ## Load data
 
 # In[2]:
@@ -82,6 +81,10 @@ umap_data_file_path = pathlib.Path(
     f"{root_dir}/1.EDA/results/umap/3D_scfs_umap.parquet"
 ).resolve(strict=True)
 umap_data = pd.read_parquet(umap_data_file_path)
+# TEMPORARY: patients left out of Figure 3 for now; remove to restore them
+umap_data = umap_data[
+    ~umap_data["Metadata_Biology_PatientTumor"].isin(["SARCO219_T2"])
+].reset_index(drop=True)
 # Cells flagged as debris are removed before the profiles are pooled. An embedding without
 # the flag column is from before that filter: 0.generate_umap skips existing files, so the
 # old file must be deleted for the embedding to be recomputed.
@@ -90,7 +93,6 @@ if "Metadata_cqc_debris" not in umap_data.columns:
         f"{umap_data_file_path.name} is from before the debris filter. Update data/, delete "
         "this file and run 1.EDA/scripts/0.generate_umap.py again."
     )
-
 
 # In[3]:
 
@@ -109,7 +111,6 @@ umap_data[f"Metadata_raw_image_filepath"] = umap_data.apply(
     lambda row: _raw_image_filepath_channelx(row), axis=1
 )
 umap_data.head()
-
 
 # In[4]:
 
@@ -220,7 +221,6 @@ treatment_palette = {
     for lab in pd.unique(labels_treatment)
 }
 
-
 # In[5]:
 
 
@@ -231,7 +231,6 @@ plt.xlabel("UMAP 1")
 plt.ylabel("UMAP 2")
 plt.title("UMAP of 3D SCFS Data")
 plt.show()
-
 
 # ## Choose which points to show
 #
@@ -962,14 +961,12 @@ def frame_and_save(labels_arr, palette, legend_title, scheme):
 
 frame_and_save(labels_tumor, tumor_type_palette, "Tumor type", "tumor_type")
 
-
 # ### Colored by patient
 
 # In[9]:
 
 
 # frame_and_save(labels_patient, patient_palette, "Patient", "patient")
-
 
 # ### Colored by treatment (drug + dose)
 
@@ -980,7 +977,6 @@ frame_and_save(
     labels_treatment, treatment_palette, "Treatment (drug + dose)", "treatment"
 )
 pdf.close()
-
 
 # ### All three together
 #
@@ -1813,26 +1809,10 @@ volume_text = dict(
 )
 pca_view = dict(embedding=pc_plane, axis_titles=axis_titles, idx=idx_panel)
 umap_view = dict(embedding=umap_plane, title="UMAP", idx=idx_panel)
-for pdf_path, loader, views in [
-    (
-        sc_pca_image_frame_pdf_path,
-        cell_slice_loader,
-        [{**pca_view, **slice_text(idx_panel)}],
-    ),
-    (
-        sc_umap_image_frame_pdf_path,
-        cell_slice_loader,
-        [{**umap_view, "idx": idx_umap, **slice_text(idx_umap)}],
-    ),
-    (
-        umap_image_frame_3d_pdf_path,
-        cell_volume_loader,
-        [
-            {**umap_view, **volume_text},
-            {**pca_view, "title": "PCA", **volume_text},
-        ],
-    ),
-]:
+
+
+def save_frame_pages(pdf_path, loader, views):
+    """One page per view (scatter framed by the crops of `loader`) in one PDF."""
     with PdfPages(pdf_path) as pdf:
         for view in views:
             fig, ax = umap_with_image_frame(
@@ -1856,3 +1836,31 @@ for pdf_path, loader, views in [
                 add_stain_legend(fig, ax, fontsize=20)
             pdf.savefig(fig, dpi=SAVE_DPI, bbox_inches="tight")
             plt.show()
+
+
+# The figure panels: a missing image stops the run
+save_frame_pages(
+    sc_pca_image_frame_pdf_path,
+    cell_slice_loader,
+    [{**pca_view, **slice_text(idx_panel)}],
+)
+save_frame_pages(
+    sc_umap_image_frame_pdf_path,
+    cell_slice_loader,
+    [{**umap_view, "idx": idx_umap, **slice_text(idx_umap)}],
+)
+# The 3D comparison reads the raw z-stacks only (no fallback to another stage, unlike the
+# slice crops). It is not in the figure, so without them it is skipped with a warning, and
+# assembled_figure_3 leaves its pages out.
+try:
+    save_frame_pages(
+        umap_image_frame_3d_pdf_path,
+        cell_volume_loader,
+        [
+            {**umap_view, **volume_text},
+            {**pca_view, "title": "PCA", **volume_text},
+        ],
+    )
+except FileNotFoundError as error:
+    umap_image_frame_3d_pdf_path.unlink(missing_ok=True)  # no partial or stale pages
+    print(f"Skipped the 3D comparison ({umap_image_frame_3d_pdf_path.name}): {error}")

@@ -50,6 +50,8 @@ PAGE_HEIGHT <- 12
 # once the panel is scaled to its place in Figure 3 (page width 15 in, figure width 10.4 in).
 TAGS <- LETTERS[4:7]
 TAG_SIZE <- 26
+# opacity of the points: some transparency, so overlapping profiles stay visible
+POINT_ALPHA <- 0.6
 
 scores <- arrow::read_parquet(scores_path) %>%
     mutate(
@@ -57,13 +59,12 @@ scores <- arrow::read_parquet(scores_path) %>%
         tumor_type = factor(Metadata_Biology_TumorType, levels = names(tumor_type_palette)),
         treatment_group = factor(
             ifelse(
-                Metadata_Experiment_Treatment %in% c("DMSO", "Staurosporine"),
-                Metadata_Experiment_Treatment, "Other drug"
+                Metadata_Experiment_Treatment == "DMSO", "DMSO", "Drug"
             ),
-            levels = c("DMSO", "Staurosporine", "Other drug")
+            levels = c("DMSO", "Drug")
         )
     ) %>%
-    # controls drawn last, on top of the other drugs
+    # DMSO drawn last, on top of the drugs
     arrange(desc(treatment_group))
 
 drivers <- arrow::read_parquet(drivers_path) %>% filter(profile == PROFILE)
@@ -77,13 +78,13 @@ plot_scores <- function(color_by, palette, color_title) {
         + ggrastr::rasterise(
             geom_point(
                 aes(fill = .data[[color_by]], shape = treatment_group, size = treatment_group),
-                colour = "grey20", stroke = 0.4
+                colour = "grey20", stroke = 0.4, alpha = POINT_ALPHA
             ),
             dpi = RASTER_DPI
         )
         + scale_fill_manual(values = palette, name = color_title)
-        + scale_shape_manual(values = c(DMSO = 22, Staurosporine = 24, `Other drug` = 21), name = "Treatment")
-        + scale_size_manual(values = c(DMSO = 4, Staurosporine = 4, `Other drug` = 2), name = "Treatment")
+        + scale_shape_manual(values = c(DMSO = 24, Drug = 21), name = "Treatment")
+        + scale_size_manual(values = c(DMSO = 4, Drug = 2), name = "Treatment")
         + guides(
             fill = guide_legend(override.aes = list(shape = 21, size = 4), order = 1),
             shape = guide_legend(order = 2), size = guide_legend(order = 2)
@@ -100,7 +101,10 @@ scores_by_tumor_type <- plot_scores("tumor_type", tumor_type_palette, "Tumor typ
 scores_by_patient <- plot_scores("patient", patient_palette, "Patient")
 
 n_patients <- scores %>% distinct(patient, tumor_type) %>% count(tumor_type)
-facet_labels <- setNames(sprintf("%s (%d patients)", n_patients$tumor_type, n_patients$n), n_patients$tumor_type)
+facet_labels <- setNames(
+    sprintf("%s (%d patient%s)", n_patients$tumor_type, n_patients$n, ifelse(n_patients$n == 1, "", "s")),
+    n_patients$tumor_type
+)
 scores_faceted <- (
     ggplot(scores, aes(x = .data[[COMPONENTS[1]]], y = .data[[COMPONENTS[2]]]))
     + geom_hline(yintercept = 0, colour = "grey85")
@@ -113,14 +117,14 @@ scores_faceted <- (
     + ggrastr::rasterise(
         geom_point(
             aes(fill = patient, shape = treatment_group, size = treatment_group),
-            colour = "grey20", stroke = 0.4
+            colour = "grey20", stroke = 0.4, alpha = POINT_ALPHA
         ),
         dpi = RASTER_DPI
     )
     + facet_wrap(vars(tumor_type), nrow = 1, labeller = as_labeller(facet_labels))
     + scale_fill_manual(values = patient_palette, name = "Patient")
-    + scale_shape_manual(values = c(DMSO = 22, Staurosporine = 24, `Other drug` = 21), name = "Treatment")
-    + scale_size_manual(values = c(DMSO = 4, Staurosporine = 4, `Other drug` = 2), name = "Treatment")
+    + scale_shape_manual(values = c(DMSO = 24, Drug = 21), name = "Treatment")
+    + scale_size_manual(values = c(DMSO = 4, Drug = 2), name = "Treatment")
     + guides(
         fill = guide_legend(override.aes = list(shape = 21, size = 4), nrow = 3, order = 1),
         shape = guide_legend(order = 2), size = guide_legend(order = 2)

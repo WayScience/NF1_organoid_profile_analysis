@@ -110,7 +110,7 @@ trimmed_aspect <- function(path, page) {
 heatmap_path <- file.path(figures_dir, "heatmap_panel.pdf")
 pca_path <- file.path(figures_dir, "pca_panel.pdf")
 baseline_path <- file.path(figures_dir, "baseline_panel.pdf")
-# the UMAP of all cells with single-cell crops (R), from umap_image_frame.ipynb
+# the UMAP of all cells with single-cell crops (T), from umap_image_frame.ipynb
 sc_umap_crops_path <- file.path(figures_dir, "sc_umap_image_frame.pdf")
 # the single-cell PCA with crops, the UMAPs with single-cell crops (2D crops, and 3D crops
 # beside the PCA), from umap_image_frame.ipynb: not in the figure, only on the pages of the
@@ -132,7 +132,7 @@ aspect_e <- trimmed_aspect(umap_path, page = 1)
 #   A heatmaps (full width)
 #   B PCA | C baseline differences
 #   single cells by tumor type and scree, below B
-#   UMAPs of all cells and of the DMSO cells (full width)
+#   UMAPs of all cells and of the DMSO cells, and both split by tumor type (full width)
 #   UMAP of all cells with crops (full width)
 # B above the single-cell PCA (left) and C (right) split their rows' width so that both columns
 # fill their cells at the same height: left width / aspect_b + row_gap + left width / aspect_d_lower
@@ -179,7 +179,7 @@ assembled_figure <- (
             row_heights[4], row_gap, row_heights[5]
         )
     )
-    + plot_annotation(tag_levels = list(c("", "", "", "R", "", "")))
+    + plot_annotation(tag_levels = list(c("", "", "", "T", "", "")))
     & theme(plot.margin = margin(2, 2, 2, 2), plot.tag = element_text(face = "bold", size = 18))
 )
 
@@ -189,8 +189,8 @@ save_ggplot(
     width = dims$width, height = dims$height, dpi = 300, limitsize = FALSE
 )
 
-# Every plot on a page of its own, in the order of its panel identifier (A-R): the pages
-# saved by each panel notebook, and the UMAP with crops (R) from its PDF; then the
+# Every plot on a page of its own, in the order of its panel identifier (A-T): the pages
+# saved by each panel notebook, and the UMAP with crops (T) from its PDF; then the
 # single-cell PCA with crops, the UMAPs with 2D crops and the UMAP and PCA with 3D crops
 crops_page <- file.path(tempdir(), "sc_umap_image_frame_page_1.pdf")
 status <- system2("pdfseparate", c("-f", 1, "-l", 1, sc_umap_crops_path, crops_page))
@@ -205,14 +205,30 @@ individual_pages <- c(
     ),
     crops_page,
     sc_pca_crops_path,
-    umap_crops_path,
-    umap_crops_3d_path
+    umap_crops_path
 )
-missing <- individual_pages[!file.exists(individual_pages)]
-if (length(missing) > 0) stop("missing ", paste(missing, collapse = ", "), " - run the panel notebooks first.")
-status <- system2(
-    "pdfunite", c(individual_pages, file.path(figures_dir, "assembled_figure_3_individual_plots.pdf"))
-)
-if (status != 0) stop("pdfunite failed with status ", status)
-# the pages of each panel are now in the pages of the individual plots
-unlink(panels_dir, recursive = TRUE)
+# the 3D comparison is skipped by umap_image_frame.ipynb when the raw z-stacks are missing
+if (file.exists(umap_crops_3d_path)) {
+    individual_pages <- c(individual_pages, umap_crops_3d_path)
+} else {
+    message("No ", basename(umap_crops_3d_path), ": the pages of the 3D crops are left out.")
+}
+individual_plots_path <- file.path(figures_dir, "assembled_figure_3_individual_plots.pdf")
+panel_pages <- individual_pages[startsWith(individual_pages, panels_dir)]
+if (!any(file.exists(panel_pages)) && file.exists(individual_plots_path)) {
+    # a rerun of this notebook alone: the panel pages were merged and deleted by the last
+    # run, and no panel notebook has run since, so the pages of the individual plots are current
+    message(
+        "No panel pages in figures/panels/: ", basename(individual_plots_path),
+        " is kept as it is. Run the panel notebooks first to rebuild it."
+    )
+} else {
+    missing <- individual_pages[!file.exists(individual_pages)]
+    if (length(missing) > 0) {
+        stop("missing ", paste(basename(missing), collapse = ", "), " - run the panel notebooks first.")
+    }
+    status <- system2("pdfunite", c(individual_pages, individual_plots_path))
+    if (status != 0) stop("pdfunite failed with status ", status)
+    # the pages of each panel are now in the pages of the individual plots
+    unlink(panels_dir, recursive = TRUE)
+}
