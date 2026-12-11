@@ -1,13 +1,12 @@
 # Figure 4: baseline (DMSO) comparison of the tumor types and tumor samples.
 # Panels:
-#   A, B, C. Cells per field of view (FOV) in DMSO wells
-#   D, E, F. Number of neighbors (touching cells) of DMSO cells
-#   G, H, I. Cell volume of DMSO cells (log scale)
-#   J, K, L. Nuclear volume of DMSO cells
-#   M. Typical DMSO cells per tumor type: 3D views of the whole field of view and of
+#   A, B. Cells per field of view (FOV) in DMSO wells
+#   C, D. Number of neighbors (touching cells) of DMSO cells
+#   E, F. Cell volume of DMSO cells (log scale)
+#   G, H. Nuclear volume of DMSO cells
+#   I. Typical DMSO cells per tumor type: 3D views of the whole field of view and of
 #      the cell (render_baseline_cells.py, which also draws the scale bars)
-# The three plots of every measure are: by tumor type, by tumor sample, and the cNF vs
-# the pNF of the patient with both.
+# The two plots of every measure are: by tumor type and by tumor sample.
 # The patient with both a cNF and a pNF sample (found from the patient IDs) is
 # marked in every plot.
 # Plots show the single values as violins: cells, or FOVs for the cell counts. Medians
@@ -23,10 +22,10 @@
 #
 # Statistics: the replicate is the tumor sample (the median of its well values),
 # because wells of one tumor are not independent. Kruskal-Wallis across tumor types, and
-# exact two-sided Wilcoxon rank-sum of cNF vs pNF (bracket), in A, D, G, and J. B, E, H,
-# and K are descriptive. C, F, I, and L compare two tumors of one patient, so the wells
-# are the replicates there (same Wilcoxon test): this tells whether these two tumors
-# differ, not whether cNF and pNF do. p-values are not corrected for the number of
+# exact two-sided Wilcoxon rank-sum of cNF vs pNF (bracket), in A, C, E, and G. The
+# "same patient" bracket of B, D, F, and H compares the two tumors of one patient, so
+# the wells are the replicates there (same Wilcoxon test): this tells whether these two
+# tumors differ, not whether cNF and pNF do. p-values are not corrected for the number of
 # tests. Saved to results/figure_4_statistics.parquet.
 
 packages <- c("ggplot2", "patchwork", "dplyr", "tidyr", "arrow", "ggrastr", "png")
@@ -68,6 +67,7 @@ stats_dir <- file.path(figure_dir, "results")
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(stats_dir, recursive = TRUE, showWarnings = FALSE)
 assembled_figure_path <- file.path(output_dir, "assembled_figure.png")
+assembled_figure_pdf_path <- file.path(output_dir, "assembled_figure.pdf")
 stats_path <- file.path(stats_dir, "figure_4_statistics.parquet")
 
 # text sizes in points, for a 32 inch wide page
@@ -252,10 +252,10 @@ normalized_cells_df <- cells_df %>% filter(normalized)
 qc_set <- "passes every QC flag"
 not_shown <- "not shown"
 stats_df <- bind_rows(
-    measure_tests(count_wells_df, "A", "C", "cells per FOV", "normalized"),
-    measure_tests(neighbor_wells_df, "D", "F", "neighbors per cell", qc_set),
-    measure_tests(cell_wells_df, "G", "I", "cell volume", qc_set),
-    measure_tests(nuclear_wells_df, "J", "L", "nuclear volume", qc_set),
+    measure_tests(count_wells_df, "A", "B", "cells per FOV", "normalized"),
+    measure_tests(neighbor_wells_df, "C", "D", "neighbors per cell", qc_set),
+    measure_tests(cell_wells_df, "E", "F", "cell volume", qc_set),
+    measure_tests(nuclear_wells_df, "G", "H", "nuclear volume", qc_set),
     measure_tests(
         well_values(normalized_cells_df, "nuclear_volume"), not_shown, not_shown, "nuclear volume", "normalized"
     ),
@@ -274,7 +274,7 @@ p_text <- function(shown_panel, test_name) {
 }
 
 # ======================================================================
-# Plots (A-L)
+# Plots (A-H)
 # ======================================================================
 count_title <- "Cells per FOV (DMSO)"
 nuclear_title <- "Nuclear volume (µm³, DMSO)"
@@ -327,8 +327,9 @@ by_tumor_type <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) 
     )
 }
 
-by_sample <- function(values, y_title, log_y = FALSE, smoothing = 1) {
-    # the two samples of the marked patient share a shaded band and a bracket
+by_sample <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) {
+    # the two samples of the marked patient share a shaded band and a bracket;
+    # bracket: test of their wells
     above <- height_above(values$value, log_y)
     (
         ggplot(values, aes(x = sample, y = value))
@@ -342,7 +343,7 @@ by_sample <- function(values, y_title, log_y = FALSE, smoothing = 1) {
         + violins(values, smoothing, width = 0.25)
         + annotate("segment", x = min(both_x) - 0.4, xend = max(both_x) + 0.4, y = above(0.06), yend = above(0.06))
         + annotate(
-            "text", x = mean(both_x), y = above(0.12), label = "same patient", size = LABEL_SIZE / .pt
+            "text", x = mean(both_x), y = above(0.12), label = paste0("same patient, ", p_text(panel, "Wilcoxon")), size = LABEL_SIZE / .pt
         )
         + tumor_type_colours
         + labs(x = "Tumor sample", y = y_title)
@@ -354,37 +355,12 @@ by_sample <- function(values, y_title, log_y = FALSE, smoothing = 1) {
     )
 }
 
-within_patient <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) {
-    # the cNF and the pNF of the patient with both; bracket: test on the wells
-    values <- values %>% filter(has_both) %>% mutate(tumor_type = droplevels(tumor_type))
-    above <- height_above(values$value, log_y)
-    p <- ggplot(values, aes(x = tumor_type, y = value))
-    if (!log_y) p <- p + expand_limits(y = 0)
-    (
-        p
-        + violins(values, smoothing)
-        + annotate("segment", x = 1, xend = 2, y = above(0.06), yend = above(0.06))
-        + annotate(
-            "text", x = 1.5, y = above(0.12), label = p_text(panel, "Wilcoxon"), size = LABEL_SIZE / .pt
-        )
-        + tumor_type_colours
-        + labs(x = paste(both_patients, "tumor"), y = y_title, subtitle = "Same patient")
-        + theme_manuscript(base_size = base_size)
-        + theme(
-            plot.subtitle = element_text(size = LABEL_SIZE),
-            panel.background = element_rect(fill = alpha("#FFD92F", 0.25)),
-            legend.position = "none"
-        )
-    )
-}
-
 measure_panels <- function(values, y_title, panels, log_y = FALSE, smoothing = 1) {
-    # the three plots of a measure; values: one row per cell (or FOV) with a value
+    # the two plots of a measure; values: one row per cell (or FOV) with a value
     # column; panels: their letters
     plots <- list(
         by_tumor_type(values, y_title, panels[1], log_y, smoothing),
-        by_sample(values, y_title, log_y, smoothing),
-        within_patient(values, y_title, panels[3], log_y, smoothing)
+        by_sample(values, y_title, panels[2], log_y, smoothing)
     )
     Map(function(plot, panel) {
         if (log_y) plot <- plot + scale_y_log10(labels = scales::label_comma())
@@ -393,17 +369,17 @@ measure_panels <- function(values, y_title, panels, log_y = FALSE, smoothing = 1
 }
 qc_cell_values <- function(column) qc_cells_df %>% mutate(value = .data[[column]])
 plot_list <- c(
-    measure_panels(count_fovs_df, count_title, c("A", "B", "C"), smoothing = WHOLE_NUMBER_SMOOTHING),
+    measure_panels(count_fovs_df, count_title, c("A", "B"), smoothing = WHOLE_NUMBER_SMOOTHING),
     measure_panels(
-        qc_cell_values("neighbors"), neighbor_title, c("D", "E", "F"), smoothing = WHOLE_NUMBER_SMOOTHING
+        qc_cell_values("neighbors"), neighbor_title, c("C", "D"), smoothing = WHOLE_NUMBER_SMOOTHING
     ),
-    measure_panels(qc_cell_values("cell_volume"), cell_title, c("G", "H", "I"), log_y = TRUE),
-    measure_panels(qc_cell_values("nuclear_volume"), nuclear_title, c("J", "K", "L"))
+    measure_panels(qc_cell_values("cell_volume"), cell_title, c("E", "F"), log_y = TRUE),
+    measure_panels(qc_cell_values("nuclear_volume"), nuclear_title, c("G", "H"))
 )
 
 
 # ======================================================================
-# Montage (M)
+# Montage (I)
 # ======================================================================
 selection_df <- read_parquet(selection_path) %>%
     mutate(tumor_type = factor(tumor_type, levels = tumor_type_levels)) %>%
@@ -472,15 +448,19 @@ options(repr.plot.width = width, repr.plot.height = height)
 tag_theme <- theme(plot.tag = element_text(face = "bold", size = 28))
 plots <- (
     # two measures per row
-    wrap_plots(plot_list, nrow = 2, widths = rep(c(1.25, 1.9, 0.75), 2), guides = "collect")
+    wrap_plots(plot_list, nrow = 2, widths = rep(c(1.25, 1.9), 2), guides = "collect")
     + plot_annotation(theme = theme(legend.position = "bottom"))
     & tag_theme
 )
 final_plot <- wrap_plots(
     wrap_elements(plots),
-    wrap_elements(panel_m + labs(tag = "M") + tag_theme),
+    wrap_elements(panel_m + labs(tag = "I") + tag_theme),
     ncol = 1, heights = c(13, 10)
 )
 
 ggsave(assembled_figure_path, plot = final_plot, width = width, height = height, dpi = 600)
+ggsave(
+    assembled_figure_pdf_path, plot = final_plot, width = width, height = height, dpi = 600,
+    device = cairo_pdf
+)
 final_plot
