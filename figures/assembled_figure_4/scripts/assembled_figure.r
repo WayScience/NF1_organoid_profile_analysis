@@ -4,8 +4,9 @@
 #   C, D. Number of neighbors (touching cells) of DMSO cells
 #   E, F. Cell volume of DMSO cells (log scale)
 #   G, H. Nuclear volume of DMSO cells
-#   I. Typical DMSO cells per tumor type: 3D views of the whole field of view and of
-#      the cell (render_baseline_cells.py, which also draws the scale bars)
+#   I. Typical DMSO cells per tumor type: 3D views of the cell's organoid (top) and
+#      insets of the cell (bottom; the square marks the region of the inset). From
+#      render_baseline_cells.py, which also draws the scale bars
 # The two plots of every measure are: by tumor type and by tumor sample.
 # The patient with both a cNF and a pNF sample (found from the patient IDs) is
 # marked in every plot.
@@ -383,19 +384,21 @@ plot_list <- c(
 # ======================================================================
 selection_df <- read_parquet(selection_path) %>%
     mutate(tumor_type = factor(tumor_type, levels = tumor_type_levels)) %>%
-    # one column per cell: its FOV above, its crop below
-    pivot_longer(c(fov_file, render_file), names_to = "image_type", values_to = "image_file") %>%
-    mutate(column = position - 1, row = if_else(image_type == "fov_file", 0, 1))
+    # one column per cell: its organoid above, the inset of the cell below
+    pivot_longer(c(organoid_file, render_file), names_to = "image_type", values_to = "image_file") %>%
+    mutate(column = position - 1, row = if_else(image_type == "organoid_file", 0, 1))
 stopifnot(all(file.exists(file.path(renders_dir, selection_df$image_file))))
 # stain colours of the renders (CHANNEL_RGB in render_baseline_cells.py)
 stain_colours <- c(
     DNA = rgb(0, 0.65, 0.84), ER = rgb(0, 0.65, 0.32), AGP = rgb(0.8, 0, 0.8), Mito = rgb(0.84, 0.1, 0.11)
 )
-# tiles are 1 wide with a narrow gap; y runs downwards
+# tiles are 1 wide with a narrow gap, wider between the rows; y runs downwards
 TILE_STEP <- 1.02
+ROW_STEP <- 1.06
+INSET_LINEWIDTH <- 0.9
 montage_df <- selection_df %>%
     mutate(
-        x = column * TILE_STEP, y = -row * TILE_STEP,
+        x = column * TILE_STEP, y = -row * ROW_STEP,
         label = paste0("DMSO\n", patient, if_else(patient %in% samples_df$sample[samples_df$has_both], " ◆", ""))
     )
 render_layers <- lapply(seq_len(nrow(montage_df)), function(i) {
@@ -412,12 +415,42 @@ render_layers <- lapply(seq_len(nrow(montage_df)), function(i) {
         )
     )
 })
+# the square around the region of the inset, and the outline of the inset itself
+inset_df <- montage_df %>%
+    mutate(
+        is_organoid = image_type == "organoid_file",
+        xmin = if_else(is_organoid, x + inset_left, x),
+        xmax = if_else(is_organoid, xmin + inset_side, x + 1),
+        ymax = if_else(is_organoid, y - inset_top, y),
+        ymin = if_else(is_organoid, ymax - inset_side, y - 1)
+    )
+# lines from the lower corners of the square to the upper corners of the inset
+connector_df <- inset_df %>%
+    filter(is_organoid) %>%
+    mutate(left_end = x, right_end = x + 1) %>%
+    select(tumor_type, ymin, xmin, xmax, left_end, right_end)
+connector_df <- bind_rows(
+    transmute(connector_df, tumor_type, x = xmin, xend = left_end, y = ymin),
+    transmute(connector_df, tumor_type, x = xmax, xend = right_end, y = ymin)
+)
 panel_m <- (
     ggplot(montage_df)
     + render_layers
-    + geom_text(
-        aes(x = x + 0.03, y = y - 0.03, label = label, colour = NULL),
-        colour = "white", hjust = 0, vjust = 1, size = CROP_LABEL_SIZE / .pt, lineheight = 0.95
+    # grey, so that the lines show on the black images and on the white gap
+    + geom_segment(
+        data = connector_df, aes(x = x, xend = xend, y = y, yend = -ROW_STEP),
+        colour = "grey65", linewidth = INSET_LINEWIDTH * 0.7
+    )
+    + geom_rect(
+        data = inset_df, aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+        fill = NA, colour = "grey65", linewidth = INSET_LINEWIDTH
+    )
+    # dark backing, so that the labels stay readable on bright cells and lines
+    + geom_label(
+        aes(x = x + 0.015, y = y - 0.015, label = label, colour = NULL),
+        colour = "white", fill = alpha("black", 0.65), border.colour = NA,
+        label.r = grid::unit(0, "pt"), label.padding = grid::unit(4, "pt"),
+        hjust = 0, vjust = 1, size = CROP_LABEL_SIZE / .pt, lineheight = 0.95
     )
     # invisible points that only make the stain legend
     + geom_point(
@@ -425,10 +458,10 @@ panel_m <- (
         aes(x = 0.5, y = -0.5, colour = stain), alpha = 0
     )
     + facet_wrap(vars(tumor_type), nrow = 1)
-    + scale_y_continuous(breaks = c(-0.5, -TILE_STEP - 0.5), labels = c("Whole FOV", "Single cell"))
+    + scale_y_continuous(breaks = c(-0.5, -ROW_STEP - 0.5), labels = c("Organoid", "Inset: single cell"))
     + scale_colour_manual(values = stain_colours, name = "Stain")
     + guides(colour = guide_legend(override.aes = list(alpha = 1, shape = 15, size = 8)))
-    + coord_fixed(xlim = c(0, TILE_STEP + 1), ylim = c(-TILE_STEP - 1, 0), expand = FALSE)
+    + coord_fixed(xlim = c(0, TILE_STEP + 1), ylim = c(-ROW_STEP - 1, 0), expand = FALSE, clip = "off")
     + theme_manuscript_void(base_size = base_size)
     + theme(
         strip.text = element_text(size = base_size, face = "bold", margin = margin(b = 6)),

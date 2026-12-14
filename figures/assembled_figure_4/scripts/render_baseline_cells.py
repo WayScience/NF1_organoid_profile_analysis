@@ -4,7 +4,7 @@
 # # 3D renders of untreated single cells for Figure 4 (baseline montage)
 #
 # Pick typical DMSO cells of every tumor type in fields of view (FOVs) without much
-# debris, and render the whole FOV and a crop around the cell as tilted 3D volumes.
+# debris, and render the cell's organoid and an inset of the cell as tilted 3D volumes.
 # The images and the selection table are used by `assembled_figure.r`.
 #
 # 1. **Candidates.** DMSO cells that pass every QC flag, in tumor samples with
@@ -25,15 +25,18 @@
 #    bottom. The volume is interpolated linearly in z, tilted, and shown as a maximum
 #    projection per channel (orthographic). No volume is cut open. In the crops,
 #    everything outside the cell is dimmed to OUTSIDE_DIM and fades out towards the
-#    sides. Contrast is set per image and channel. Grey box in the
-#    FOV: the imaged volume; white box: the crop; white line: outline of the cell in this view. The context is
-#    for display only: no measurement in the figure uses these images.
+#    sides. Contrast is set per image and channel. White line: outline of the cell
+#    in this view. The organoid images are centred on the organoid of the cell, all
+#    at one scale. Both images have the same viewing angle, so a square marks the
+#    region of the inset exactly; its position is saved with the selection and
+#    `assembled_figure.r` draws it. The context is for display only: no measurement
+#    in the figure uses these images.
 # 5. **Scale bars** are drawn with microfilm on every image. They hold along
 #    horizontal lines, which lie in the x-y plane.
 #
 # **Cache.** Reading the images takes most of the time, so everything read from them is
 # kept in `data/image_cache` (not in git): the measurements behind the filters, the
-# debris areas, and the crops and binned FOVs of the montage. Entries are tied to the
+# debris areas, the organoid positions, and the crops and binned FOVs of the montage. Entries are tied to the
 # size and modification time of the image files, so changed images are read again;
 # new profiles, filter thresholds, and display settings reuse the cache. An
 # interrupted run continues where it stopped. Delete the folder to start afresh.
@@ -50,9 +53,7 @@ from concurrent.futures import ThreadPoolExecutor
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import skimage.draw
 import skimage.measure
-import skimage.morphology
 import skimage.segmentation
 import tifffile
 from microfilm.microplot import Microimage
@@ -77,11 +78,27 @@ selection_path = figure_dir / "results" / "baseline_cells.parquet"
 cache_dir = figure_dir / "data" / "image_cache"
 measurements_path = cache_dir / "cell_measurements.parquet"
 debris_path = cache_dir / "debris_areas.parquet"
+organoids_path = cache_dir / "organoid_bounds.parquet"
 cache_dir.mkdir(parents=True, exist_ok=True)
 renders_dir.mkdir(parents=True, exist_ok=True)
 selection_path.parent.mkdir(parents=True, exist_ok=True)
 
-EXCLUDED_PATIENT = "NF0037_T1_CQ1"  # re-imaged QC replicate
+# tumor samples of the figure, grouped as by tumor_type_lookup in
+# utils/r_plot_themes.r (the profiles hold the diagnoses); the re-imaged QC
+# replicate NF0037_T1_CQ1 is left out
+TUMOR_TYPE_LOOKUP = {
+    "NF0014_T1": "cNF",
+    "NF0014_T2": "pNF",
+    "NF0016_T1": "pNF",
+    "NF0018_T6": "cNF",
+    "NF0021_T1": "cNF",
+    "NF0030_T1": "Other",
+    "NF0035_T1": "cNF",
+    "NF0037_T1": "cNF",
+    "NF0040_T1": "Other",
+    "NF0055_T1": "pNF",
+    "SARCO361_T1": "MPNST",
+}
 TUMOR_TYPES = ["cNF", "pNF", "MPNST", "Other"]
 CELLS_PER_TUMOR_TYPE = 2
 # typical cells per sample (one per FOV) among which the least debris decides
@@ -104,7 +121,7 @@ MAX_CROP_SLICES = 32
 PIXEL_SIZE_UM = 0.101
 Z_STEP_UM = 1.0
 CROP_SCALE_BAR_UM = 10
-FOV_SCALE_BAR_UM = 50
+ORGANOID_SCALE_BAR_UM = 20
 # saved size of every image: about its size in the figure, so that the scale bar
 # text (points) matches the labels added in assembled_figure.r
 IMAGE_INCHES = 3.8
@@ -115,11 +132,11 @@ SCALE_BAR_FONT_SIZE = 16
 AZIMUTH_DEG = 20.0
 TILT_DEG = 35.0
 # side of the rendered images, and the side of the region they show (pixels of
-# PIXEL_SIZE_UM): the whole tilted volume for the FOVs, and for the crops a region
-# zoomed in on the cells, the same for all of them
+# PIXEL_SIZE_UM): the largest organoid of the montage fits in the organoid view, and
+# the crops are zoomed in on the cells. Each side is the same for all images of a row.
 VIEW_PX = 1000
 CROP_VIEW_SIDE = 320
-FOV_VIEW_SIDE = 2000
+ORGANOID_VIEW_SIDE = 800
 # interpolated planes per z-step
 CROP_PLANES_PER_SLICE = 5
 FOV_PLANES_PER_SLICE = 3
@@ -130,16 +147,13 @@ WHITE_PERCENTILE = 99.5
 GAMMA = 1.3
 # brightness of everything outside the cell in the crops
 OUTSIDE_DIM = 0.4
-BOX_GREY = 0.4
-# line width (pixels of the rendered image) of the box that marks the crop in the FOV
-CROP_BOX_WIDTH = 6
 # debris: smoothed signal above this fraction of the contrast range, farther than
 # the margin from every cell and organoid mask
 DEBRIS_SLICE_STEP = 3
 DEBRIS_SIGNAL = 0.2
 DEBRIS_SMOOTHING_PX = 5
 DEBRIS_MARGIN_PX = 30
-# binning of the FOVs in x-y: their view is coarser than the images
+# binning of the FOVs in x-y, to keep them small
 FOV_BINNING = 2
 # parallel reads from the image mount
 N_THREADS = 12
@@ -175,7 +189,7 @@ def load_candidates(patient: str) -> pd.DataFrame:
     passing = qc_df.loc[
         (qc_df["Metadata_Experiment_Treatment"] == "DMSO")
         & ~qc_df[flag_cols].eq(True).any(axis=1),
-        KEY_COLS + LOCATION_COLS + ["Metadata_Biology_TumorType"],
+        KEY_COLS + LOCATION_COLS,
     ]
     profile_df = pd.read_parquet(
         patient_dir / "6.feature_selected_profiles" / "sc_fs.parquet"
@@ -195,18 +209,12 @@ def load_candidates(patient: str) -> pd.DataFrame:
 
 
 candidates = {}
-for patient_dir in sorted(profiles_3d_dir.iterdir()):
-    patient = patient_dir.name
-    if patient in ("all_patients", EXCLUDED_PATIENT):
-        continue
+for patient in TUMOR_TYPE_LOOKUP:
     if not (images_base_dir / "data" / patient / IMAGE_STAGE).exists():
         print(f"{patient}: no deconvolved images, not in the montage")
         continue
     candidates[patient] = load_candidates(patient)
-tumor_type_of = {
-    patient: df["Metadata_Biology_TumorType"].mode()[0]
-    for patient, df in candidates.items()
-}
+tumor_type_of = {patient: TUMOR_TYPE_LOOKUP[patient] for patient in candidates}
 assert set(tumor_type_of.values()) == set(TUMOR_TYPES)
 pd.Series({patient: len(df) for patient, df in candidates.items()})
 
@@ -440,21 +448,29 @@ VIEW = Rotation.from_euler("zx", [AZIMUTH_DEG, TILT_DEG], degrees=True).as_matri
 ]
 
 
-def project(volume: np.ndarray, view_side: int, planes_per_slice: int, binning=1):
+def project(
+    volume: np.ndarray,
+    view_side: int,
+    planes_per_slice: int,
+    binning: int = 1,
+    view_center=(0.0, 0.0),
+) -> np.ndarray:
     # Maximum projection of a (z, y, x) volume in the tilted view. Every
     # (interpolated) z-plane is projected on its own. binning: how many pixels of
-    # PIXEL_SIZE_UM one pixel of the volume covers.
+    # PIXEL_SIZE_UM one pixel of the volume covers. view_center: (row, column) of the
+    # view shown in the middle, in PIXEL_SIZE_UM from the centre of the volume.
     scale = view_side / VIEW_PX / binning
     z_step = Z_STEP_UM / PIXEL_SIZE_UM / binning
     matrix = np.linalg.inv(VIEW[1:, 1:]) * scale
     center_in = (np.array(volume.shape[1:]) - 1) / 2
     last = volume.shape[0] - 1
+    middle_out = (VIEW_PX - 1) / 2 - np.asarray(view_center) * VIEW_PX / view_side
     image = np.full((VIEW_PX, VIEW_PX), volume.min(), dtype=np.float32)
     for z in np.linspace(0, last, last * planes_per_slice + 1):
         near = min(int(z), last - 1)
         weight = np.float32(z - near)
         plane = (1 - weight) * volume[near] + weight * volume[near + 1]
-        center_out = (VIEW_PX - 1) / 2 + VIEW[1:, 0] * (z - last / 2) * z_step / scale
+        center_out = middle_out + VIEW[1:, 0] * (z - last / 2) * z_step / scale
         projected = ndimage.affine_transform(
             plane,
             matrix,
@@ -467,30 +483,11 @@ def project(volume: np.ndarray, view_side: int, planes_per_slice: int, binning=1
     return image
 
 
-def draw_box(
-    image, size, view_side: int, grey: float, center=(0, 0, 0), width: int = 1
-) -> None:
-    # edges of a box; size and center in (z, y, x) pixels of PIXEL_SIZE_UM, with the
-    # center relative to the center of the view
-    corners = np.array(
-        [[i, j, k] for i in (-0.5, 0.5) for j in (-0.5, 0.5) for k in (-0.5, 0.5)]
-    )
-    points = (corners * size + center) @ VIEW.T * VIEW_PX / view_side
-    points = np.rint(points + (VIEW_PX - 1) / 2).astype(int)
-    lines = np.zeros(image.shape[:2], dtype=np.float32)
-    for a in range(8):
-        for b in range(a + 1, 8):
-            if (corners[a] != corners[b]).sum() != 1:
-                continue
-            rows, cols, weight = skimage.draw.line_aa(*points[a, 1:], *points[b, 1:])
-            inside = (rows >= 0) & (rows < VIEW_PX) & (cols >= 0) & (cols < VIEW_PX)
-            rows, cols, weight = rows[inside], cols[inside], weight[inside]
-            lines[rows, cols] = np.maximum(lines[rows, cols], weight)
-    if width > 1:
-        lines = ndimage.grey_dilation(
-            lines, footprint=skimage.morphology.disk(width // 2)
-        )
-    np.maximum(image, grey * lines[..., None], out=image)
+def view_position(points, shape) -> np.ndarray:
+    # (row, column) in the view of (z, y, x) voxel indices of a volume, in pixels of
+    # PIXEL_SIZE_UM from the centre of the volume
+    centered = np.asarray(points) - (np.array(shape) - 1) / 2
+    return (centered * [Z_STEP_UM / PIXEL_SIZE_UM, 1, 1]) @ VIEW[1:].T
 
 
 def blend(projections: list, inside: np.ndarray) -> np.ndarray:
@@ -532,35 +529,39 @@ def render_crop(channels: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return image
 
 
-def render_fov(channels, in_cells: np.ndarray, shape, windows) -> np.ndarray:
-    # channels and in_cells are binned; shape is that of the images
+def render_organoid(channels, in_cells: np.ndarray, view_center) -> np.ndarray:
+    # channels and in_cells are the binned FOV; the view is zoomed in on the organoid
     view = {
-        "view_side": FOV_VIEW_SIDE,
+        "view_side": ORGANOID_VIEW_SIDE,
         "planes_per_slice": FOV_PLANES_PER_SLICE,
         "binning": FOV_BINNING,
+        "view_center": view_center,
     }
-    image = blend(
+    return blend(
         [project(stretch(c, in_cells), **view) for c in channels],
         project(in_cells.astype(np.float32), **view) > 0.5,
     )
-    z_scale = Z_STEP_UM / PIXEL_SIZE_UM
-    size = np.array(shape) - [1, 0, 0]
-    draw_box(image, size * [z_scale, 1, 1], FOV_VIEW_SIDE, BOX_GREY)
-    start = np.array([w.start for w in windows])
-    stop = np.array([w.stop for w in windows]) - [1, 0, 0]
-    draw_box(
-        image,
-        (stop - start) * [z_scale, 1, 1],
-        FOV_VIEW_SIDE,
-        1.0,
-        center=((start + stop) / 2 - size / 2) * [z_scale, 1, 1],
-        width=CROP_BOX_WIDTH,
-    )
-    return image
+
+
+def inset_square(windows, shape, view_center) -> dict:
+    # the region of the crop image within the organoid image: left and top edge and
+    # side, as fractions of the organoid image
+    middle = [(w.start + w.stop - 1) / 2 for w in windows]
+    top, left = (
+        view_position(middle, shape) - view_center - CROP_VIEW_SIDE / 2
+    ) / ORGANOID_VIEW_SIDE + 0.5
+    side = CROP_VIEW_SIDE / ORGANOID_VIEW_SIDE
+    if min(top, left) < 0 or max(top, left) + side > 1:
+        print("an inset leaves its organoid image: increase ORGANOID_VIEW_SIDE")
+    return {"inset_left": left, "inset_top": top, "inset_side": side}
 
 
 def save_with_scale_bar(
-    image: np.ndarray, path: pathlib.Path, scale_bar_um: int, view_side: int
+    image: np.ndarray,
+    path: pathlib.Path,
+    scale_bar_um: int,
+    view_side: int,
+    location: str = "lower right",
 ) -> None:
     fig = plt.figure(figsize=(IMAGE_INCHES, IMAGE_INCHES), dpi=IMAGE_DPI)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -571,6 +572,7 @@ def save_with_scale_bar(
         scalebar_size_in_units=scale_bar_um,
         scalebar_unit_per_pix=PIXEL_SIZE_UM * view_side / VIEW_PX,
         scalebar_font_size=SCALE_BAR_FONT_SIZE,
+        scalebar_location=location,
     )
     fig.savefig(path, dpi=IMAGE_DPI)
     plt.close(fig)
@@ -597,12 +599,15 @@ def write_cache(cache: dict, path: pathlib.Path) -> None:
 
 MEASUREMENT_KEYS = ["stamp", "z", "object_id"]
 DEBRIS_KEYS = ["stamp", "settings"]
+ORGANOID_KEYS = ["stamp", "object_id", "view"]
+VIEW_SETTINGS = f"{AZIMUTH_DEG}_{TILT_DEG}"
 DEBRIS_SETTINGS = (
     f"{DEBRIS_SLICE_STEP}_{DEBRIS_SIGNAL}_{DEBRIS_SMOOTHING_PX}_{DEBRIS_MARGIN_PX}"
     f"_{BLACK_PERCENTILE}_{WHITE_PERCENTILE}"
 )
 measurements = read_cache(measurements_path, MEASUREMENT_KEYS)
 debris_areas = read_cache(debris_path, DEBRIS_KEYS)
+organoid_bounds = read_cache(organoids_path, ORGANOID_KEYS)
 
 
 def measurement_key(cell) -> tuple:
@@ -696,41 +701,78 @@ for tumor_type in TUMOR_TYPES:
 # In[ ]:
 
 
-def render_cell(cell):
-    # the crop, the FOV, and the cache file they were made from
-    volumes, windows, cache_path = load_volumes(cell)
-    crop = render_crop(volumes["crop_channels"], volumes["crop_mask"])
-    fov = render_fov(
-        volumes["fov_channels"],
-        volumes["fov_in_cells"],
-        volumes["fov_shape"],
-        windows,
+def measure_organoid(cell) -> dict:
+    # bounds in the view of the organoid that holds most of the cell's nucleus
+    _, mask_paths = image_paths(cell.patient, cell.Metadata_Experiment_WellFOV)
+    organoids = tifffile.imread(mask_paths["organoid"])
+    nucleus = tifffile.imread(mask_paths["nuclei"]) == int(
+        cell.Metadata_Object_ObjectID
     )
-    return crop, fov, cache_path
+    # the filters ask for a nucleus inside an organoid
+    organoid_id = np.bincount(organoids[nucleus & (organoids > 0)]).argmax()
+    points = view_position(np.argwhere(organoids == organoid_id), organoids.shape)
+    (top, left), (bottom, right) = points.min(axis=0), points.max(axis=0)
+    return {"top": top, "bottom": bottom, "left": left, "right": right}
+
+
+def organoid_center(cell) -> np.ndarray:
+    # middle of the cell's organoid in the view
+    stamp = image_stamp(cell.patient, cell.Metadata_Experiment_WellFOV)
+    key = (stamp, int(cell.Metadata_Object_ObjectID), VIEW_SETTINGS)
+    if key not in organoid_bounds:
+        organoid_bounds[key] = {
+            **dict(zip(ORGANOID_KEYS, key)),
+            **measure_organoid(cell),
+        }
+    bounds = organoid_bounds[key]
+    size = max(bounds["bottom"] - bounds["top"], bounds["right"] - bounds["left"])
+    if size > ORGANOID_VIEW_SIDE:
+        print(f"{cell.patient}: organoid is cut off: increase ORGANOID_VIEW_SIDE")
+    return np.array(
+        [
+            (bounds["top"] + bounds["bottom"]) / 2,
+            (bounds["left"] + bounds["right"]) / 2,
+        ]
+    )
+
+
+def render_cell(cell):
+    # the crop, the organoid, the position of the crop in the organoid image, and the
+    # cache file they were made from
+    volumes, windows, cache_path = load_volumes(cell)
+    view_center = organoid_center(cell)
+    crop = render_crop(volumes["crop_channels"], volumes["crop_mask"])
+    organoid = render_organoid(
+        volumes["fov_channels"], volumes["fov_in_cells"], view_center
+    )
+    inset = inset_square(windows, volumes["fov_shape"], view_center)
+    return crop, organoid, inset, cache_path
 
 
 # rendering runs in parallel; matplotlib (the scale bars) does not support threads
 with ThreadPoolExecutor(N_RENDER_THREADS) as pool:
     rendered = list(pool.map(render_cell, [item[-1] for item in selected]))
+write_cache(organoid_bounds, organoids_path)
 
 rows, used_cache_paths = [], set()
-for (tumor_type, position, debris, rank, cell), (crop, fov, cache_path) in zip(
-    selected, rendered
-):
+for (tumor_type, position, debris, rank, cell), render in zip(selected, rendered):
+    crop, organoid, inset, cache_path = render
     used_cache_paths.add(cache_path)
     well_fov = cell.Metadata_Experiment_WellFOV
     object_id = int(cell.Metadata_Object_ObjectID)
     image_name = f"{cell.patient}__{well_fov}"
     render_file = f"{image_name}__cell{object_id}.png"
-    fov_file = f"{image_name}__fov.png"
+    organoid_file = f"{image_name}__organoid.png"
     save_with_scale_bar(
         crop, renders_dir / render_file, CROP_SCALE_BAR_UM, CROP_VIEW_SIDE
     )
     save_with_scale_bar(
-        fov,
-        renders_dir / fov_file,
-        FOV_SCALE_BAR_UM,
-        FOV_VIEW_SIDE,
+        organoid,
+        renders_dir / organoid_file,
+        ORGANOID_SCALE_BAR_UM,
+        ORGANOID_VIEW_SIDE,
+        # the lines to the inset cross the lower corners
+        location="upper right",
     )
     rows.append(
         {
@@ -744,7 +786,8 @@ for (tumor_type, position, debris, rank, cell), (crop, fov, cache_path) in zip(
             "n_candidates": len(candidates[cell.patient]),
             "debris_area_um2": debris,
             "render_file": render_file,
-            "fov_file": fov_file,
+            "organoid_file": organoid_file,
+            **inset,
         }
     )
 
@@ -752,7 +795,7 @@ for (tumor_type, position, debris, rank, cell), (crop, fov, cache_path) in zip(
 for stale_path in set(cache_dir.glob("*.npz")) - used_cache_paths:
     stale_path.unlink()
 for stale in {p.name for p in renders_dir.glob("*.png")} - {
-    row[key] for row in rows for key in ["render_file", "fov_file"]
+    row[key] for row in rows for key in ["render_file", "organoid_file"]
 }:
     (renders_dir / stale).unlink()
 
