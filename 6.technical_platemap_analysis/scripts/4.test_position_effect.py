@@ -4,7 +4,7 @@
 # # Is there a position effect on the plate?
 # Works on **replicate residuals** (`3.compute_well_profiles.ipynb`): a well's mean profile minus the mean of the wells of its stratum (patient x treatment x dose). Only strata with >= 2 wells are used. A residual is what is left of a well once its patient, treatment, and dose are removed - replicate-well variation plus cell-sampling noise.
 #
-# Three tests, each against a **permutation null that shuffles plate positions among the replicate wells of a stratum** (`N_PERMUTATIONS` times). Under "no position effect", replicate wells are exchangeable, so this null keeps everything except position:
+# Three tests. The first two use a **sign-flip null: all residuals of a stratum are multiplied by one random sign** (`N_PERMUTATIONS` times). Replicate wells are not exchangeable: a well with fewer cells has a noisier mean, so shuffling wells would move its sampling variance to another position. Flipping a whole stratum keeps every well's variance, and the correlation between replicates, in place. It only assumes that, without a position effect, a stratum's residuals are as likely as their mirror image (errors symmetric around zero) and that strata are independent. For strata of two wells it is the same as swapping the wells:
 #
 # 1. **Position models, per plate and pooled.** The residuals are regressed on positional covariates, centered within stratum (the within-stratum estimator, since residuals are centered the same way). The statistic is the share of residual variance (summed over features) explained. Models:
 #    - `edge`: outer ring of the wells used on the plate vs. inner wells
@@ -124,14 +124,13 @@ def explained_share(Xc: np.ndarray, R_: np.ndarray) -> float:
     return float((fitted**2).sum() / (R_**2).sum())
 
 
-def within_stratum_permutation(
-    strata: np.ndarray, rng: np.random.Generator
-) -> np.ndarray:
-    """Row order that shuffles wells among the replicates of each stratum."""
-    order = np.arange(len(strata))
-    for idx in pd.Series(order).groupby(strata).indices.values():
-        order[idx] = rng.permutation(idx)
-    return order
+def stratum_sign_flips(strata: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """One random sign per stratum, as a column with a row per well.
+
+    Keeps each well's own sampling variance, unlike shuffling the wells.
+    """
+    codes, uniques = pd.factorize(strata)
+    return rng.choice([-1.0, 1.0], size=len(uniques))[codes][:, None]
 
 
 # ## 1. Position models, per plate and pooled
@@ -161,7 +160,7 @@ for scope, mask in scopes:
         observed = explained_share(Xc, R_scope)
         null = np.array(
             [
-                explained_share(Xc[within_stratum_permutation(strata, rng)], R_scope)
+                explained_share(Xc, R_scope * stratum_sign_flips(strata, rng))
                 for _ in range(N_PERMUTATIONS)
             ]
         )
@@ -201,7 +200,7 @@ model_tests_df[per_plate].pivot(index="scope", columns="model", values="q_value"
 
 
 # ## 2. Spatial autocorrelation of residuals, per plate
-# Neighbors are wells sharing an edge (rook adjacency) on the same plate. The statistic is the mean Pearson correlation (across features) between neighbors' residuals. Permuting residuals among replicates of a stratum keeps the built-in negative correlation between replicates (their residuals sum to zero), so the null accounts for neighboring replicates.
+# Neighbors are wells sharing an edge (rook adjacency) on the same plate. The statistic is the mean Pearson correlation (across features) between neighbors' residuals. Flipping whole strata leaves the correlation between replicates of a stratum unchanged (it is negative, as their residuals sum to zero), so the null accounts for neighboring replicates and the test rests on neighbors from different strata.
 
 # In[6]:
 
@@ -224,9 +223,7 @@ for plate in sorted(well_df[PLATE_COL].unique()):
     observed = neighbor_correlation(R_plate, pairs)
     null = np.array(
         [
-            neighbor_correlation(
-                R_plate[within_stratum_permutation(strata, rng)], pairs
-            )
+            neighbor_correlation(R_plate * stratum_sign_flips(strata, rng), pairs)
             for _ in range(N_PERMUTATIONS)
         ]
     )
@@ -283,18 +280,21 @@ lopo_summary
 
 
 # ## Recommended position model and correction
-# The recommended model is the one with the highest mean leave-one-plate-out R2, **if** that is above 0, it improves the prediction of a majority of held-out plates (`cv_r2 > 0`), and its pooled permutation test is significant; otherwise there is no reproducible position effect and none is recommended (step 5 then treats well-to-well variation as random, `5.quantify_well_variation.ipynb`).
+# The recommended model is the one with the highest mean leave-one-plate-out R2, **if** that is above 0, it improves the prediction of a majority of held-out plates (`cv_r2 > 0`), and its pooled sign-flip test is significant; otherwise there is no reproducible position effect and none is recommended (step 5 then treats well-to-well variation as random, `5.quantify_well_variation.ipynb`).
 #
 # The position effect of a well is `(x_well - x_plate_mean) @ B`, with `B` fit on all plates' replicate residuals (shared effect) and `x` the model's covariates. To regress it out, subtract a well's effect from each of its cells' features. The effects table (one row per well, one column per feature) is saved for every model, labeled with the recommended one; corrected cell profiles are written only for a recommended model.
 
 # In[8]:
 
 
-pooled_tests = model_tests_df[~per_plate].set_index("model")
+# a model without a pooled test has no q-value (NaN) and is never recommended
+pooled_q_values = (
+    model_tests_df[~per_plate].set_index("model")["q_value"].reindex(lopo_summary.index)
+)
 candidates = lopo_summary[
     (lopo_summary["mean_cv_r2"] > 0)
     & (lopo_summary["n_plates_cv_r2_gt_0"] > len(plates) / 2)
-    & (pooled_tests.loc[lopo_summary.index, "q_value"] < FDR_ALPHA)
+    & (pooled_q_values < FDR_ALPHA)
 ]
 recommended_model = candidates["mean_cv_r2"].idxmax() if len(candidates) else None
 print(f"Recommended position model: {recommended_model}")

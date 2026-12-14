@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# # How large is the random well-to-well variation, and where is it largest?
-# `4.test_position_effect.ipynb` tests whether replicate wells differ because of where they sit on the plate. This notebook measures the size of the variation between replicate wells and whether it differs between patients and treatments.
+# # How large is the well-to-well variation, and where is it largest?
+# `4.test_position_effect.ipynb` tests whether replicate wells differ because of where they sit on the plate. This notebook measures the size of the variation between replicate wells and whether it differs between patients and treatments. **The variation is not adjusted for position:** the residuals are used as they are, also when step 4 recommends a position model, so every variance here is random variation plus any position effect.
 #
 # **Per stratum** (patient x treatment x dose with `k >= 2` wells), from the replicate residuals `r_w` (well mean minus stratum mean):
 #
@@ -109,7 +109,7 @@ print(
     f"median noise ratio {stratum_df['noise_ratio'].median():.2f}"
 )
 print(
-    "Median well-to-well variance: "
+    "Median well-to-well variance (not adjusted for position): "
     f"{stratum_df['well_var_share'].median():.2%} of total cell variance; "
     f"median well ICC {stratum_df['well_icc'].median():.3f}"
 )
@@ -209,7 +209,9 @@ variation_tests_df.round(5)
 
 
 # ## Cell count check
-# Per well: its residual size `||r_w||^2` against how far its cell count is from its replicates' (`|log n_w - mean log n of the stratum|`), Spearman correlation. The residual size grows with fewer cells from sampling noise alone, so the same is shown for the noise-corrected residual size `||r_w||^2 - sampling_var_w`.
+# Spearman correlation, across strata, of how much the replicates' cell counts differ (standard deviation of `log n_w`) with how much their profiles differ. Each stratum is one observation, because residuals within a stratum depend on each other: in a stratum of two wells, both have the same residual size and the same cell count deviation. The observed variance grows with fewer cells from sampling noise alone, so the same is shown for the noise-corrected `well_var`.
+#
+# The sizes per well are saved as well: the residual size `||r_w||^2`, and the same minus the part expected from cell sampling. With `v_w` the sampling variance of well `w`, a residual (well mean minus the mean of `k` wells) has a sampling part of `v_w (1 - 2/k) + sum(v) / k^2`.
 
 # In[8]:
 
@@ -218,16 +220,24 @@ log_n = np.log(residuals_df["Metadata_n_cells"])
 residuals_df["Metadata_log_n_cells_deviation"] = np.abs(
     log_n - log_n.groupby(residuals_df[STRATUM_COL]).transform("mean")
 )
-residuals_df["Metadata_residual_ss_minus_noise"] = (
-    residuals_df["Metadata_residual_ss"] - residuals_df["Metadata_sampling_var"]
-)
+sampling_var = residuals_df["Metadata_sampling_var"]
+sampling_by_stratum = sampling_var.groupby(residuals_df[STRATUM_COL])
+k = sampling_by_stratum.transform("size")
+residuals_df["Metadata_residual_ss_minus_noise"] = residuals_df[
+    "Metadata_residual_ss"
+] - (sampling_var * (1 - 2 / k) + sampling_by_stratum.transform("sum") / k**2)
+
+log_n_sd = stratum_df[STRATUM_COL].map(log_n.groupby(residuals_df[STRATUM_COL]).std())
 cell_count_rows = []
-for measure in ("Metadata_residual_ss", "Metadata_residual_ss_minus_noise"):
-    rho = stats.spearmanr(
-        residuals_df["Metadata_log_n_cells_deviation"], residuals_df[measure]
-    )
+for measure in ("observed_var", "well_var"):
+    rho = stats.spearmanr(log_n_sd, stratum_df[measure])
     cell_count_rows.append(
-        {"measure": measure, "spearman_rho": rho.statistic, "p_value": rho.pvalue}
+        {
+            "measure": measure,
+            "n_strata": len(stratum_df),
+            "spearman_rho": rho.statistic,
+            "p_value": rho.pvalue,
+        }
     )
 cell_count_df = pd.DataFrame(cell_count_rows)
 cell_count_df.to_parquet(cell_count_path, index=False)

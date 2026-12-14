@@ -69,7 +69,7 @@ heatmap_plot <- (
         oob = scales::squish,
         name = "Well-to-well\nvariance\n(capped at 95th pct)"
     )
-    + labs(x = NULL, y = NULL, title = "Well-to-well variance per patient x treatment + dose")
+    + labs(x = NULL, y = NULL, title = "Well-to-well variance per patient x treatment + dose\n(not adjusted for position)")
     + theme_manuscript(base_size = base_size, x_text = "angled")
 )
 heatmap_plot

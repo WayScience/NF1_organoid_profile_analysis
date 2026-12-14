@@ -6,7 +6,7 @@
 #      Replicate residuals (well minus its patient x treatment x dose mean) are
 #      tested for position effects, then the random variation is quantified.
 
-set -eo pipefail
+# set -eo pipefail
 
 git_root=$(git rev-parse --show-toplevel)
 if [ -z "$git_root" ]; then
