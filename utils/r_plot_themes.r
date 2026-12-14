@@ -1,3 +1,4 @@
+library(RColorBrewer)
 # set custom colors for each MOA
 custom_MOA_palette <- c(
     'BRD4 inhibitor' = "#93152A",  # Dark red
@@ -145,10 +146,24 @@ organoid_compartment_palette = c(
 
 feature_type_palette = c(
     "AreaSizeShape" = brewer.pal(8, "Paired")[1],
+    # V3 3D profiles name the shape features VolumeSizeShape (was AreaSizeShape)
+    "VolumeSizeShape" = brewer.pal(8, "Paired")[1],
+    "Neighbors" = brewer.pal(8, "Paired")[4],
     "Colocalization" = brewer.pal(8, "Paired")[2],
     "Granularity" = brewer.pal(8, "Paired")[3],
     "Intensity" = brewer.pal(8, "Paired")[5],
     "Texture" = brewer.pal(8, "Paired")[8]
+)
+
+feature_type_palette_2D = c(
+    "AreaSizeShape" = brewer.pal(8, "Paired")[1],
+    "Colocalization" = brewer.pal(8, "Paired")[2],
+    "Granularity" = brewer.pal(8, "Paired")[3],
+    "Intensity" = brewer.pal(8, "Paired")[5],
+    "Location" = brewer.pal(8, "Paired")[4],
+    "Neighbors" = brewer.pal(8, "Paired")[6],
+    "Texture" = brewer.pal(8, "Paired")[8],
+    "RadialDistribution" = brewer.pal(8, "Paired")[7]
 )
 
 # Shared theme for manuscript-quality plots.
@@ -207,7 +222,6 @@ tumor_type_lookup <- c(
     "NF0037_T1" = "cNF",
     "NF0040_T1" = "Other",
     "NF0055_T1" = "pNF",
-    "SARCO219_T2" = "MPNST",
     "SARCO361_T1" = "MPNST"
 )
 
@@ -263,10 +277,10 @@ variate_letters <- c(
     Z = "cell_z_position", D = "cell_z_depth"
 )
 
-# the four linear-model profiles: organoid / single cell, and their well-aggregated versions
-profiles <- c("organoid", "sc", "organoid_agg", "sc_agg")
-main_profiles <- c("organoid", "sc")
-profile_palette <- setNames(c("#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3"), profiles)
+# the linear-model profiles: organoid and single cell, both well aggregated
+profiles <- c("organoid_agg", "sc_agg")
+main_profiles <- profiles
+profile_palette <- setNames(c("#66c2a5", "#fc8d62"), profiles)
 
 # annotation colours shared by every heatmap / clustermap: patient, dose (drug and tumor type
 # palettes are defined above)

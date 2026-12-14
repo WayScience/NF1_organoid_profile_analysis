@@ -4,6 +4,7 @@
 # In[4]:
 
 
+import logging
 import pathlib
 import warnings
 
@@ -19,10 +20,9 @@ from eda_helper_utils.mAP_utils import (
     calculate_mAP,
 )
 from notebook_init_utils.notebook_init_utils import init_notebook
-from tqdm.std import TqdmExperimentalWarning
+from notebook_init_utils.result_cache import fingerprint, is_fresh, mark_fresh
 
-warnings.filterwarnings("ignore", category=TqdmExperimentalWarning)
-
+logging.getLogger("copairs").setLevel(logging.WARNING)
 root_dir, in_notebook = init_notebook()
 if in_notebook:
     import tqdm.notebook as tqdm
@@ -30,7 +30,7 @@ else:
     import tqdm
 
 
-# In[5]:
+# In[2]:
 
 
 path_2d_organoid = pathlib.Path(
@@ -79,6 +79,28 @@ profile_types = [
     ),
 ]
 
+# (label, slug, path) for every profile type in the 2D + 3D combinatorics
+profile_types = [
+    ("2D Organoid", "2D_organoid", path_2d_organoid),
+    ("2D Single-cell", "2D_sc", path_2d_sc),
+]
+for _label, _slug, _stem in base_3d_profile_types:
+    for _mode in MODES:
+        profile_types.append(
+            (
+                f"{_label} ({MODE_LABELS[_mode]})",
+                f"{_slug}_{_mode}",
+                dir_3d_agg / f"{_stem}_{_mode}.parquet",
+            )
+        )
+
+# Caching: a profile type is skipped when its outputs were built from unchanged inputs and code
+CACHE_STEP = "4.calculate_mAP"
+CODE_PATH = pathlib.Path(
+    f"{root_dir}/2.2d_vs_3d_analysis/scripts/4.calculate_mAP.py"
+).resolve(strict=True)
+results_root = pathlib.Path(f"{root_dir}/2.2d_vs_3d_analysis/results").resolve()
+
 results_dir = pathlib.Path(f"{root_dir}/2.2d_vs_3d_analysis/results/mAP").resolve()
 results_dir.mkdir(parents=True, exist_ok=True)
 
@@ -112,10 +134,7 @@ def harmonize_metadata(df: pd.DataFrame) -> pd.DataFrame:
         + "_"
         + df["Metadata_Experiment_Dose"].fillna(0).astype(float).astype(int).astype(str)
     )
-    # Some upstream Texture features contain corrupted inf values; treat like NaN
-    # so the existing NaN-handling in calculate_mAP covers them too.
-    feature_cols = [c for c in df.columns if not c.startswith("Metadata_")]
-    df[feature_cols] = df[feature_cols].replace([np.inf, -np.inf], np.nan)
+
     return df
 
 
@@ -142,6 +161,11 @@ for label, slug, path in tqdm.tqdm(
     print("===", label, "===")
     df = load_and_harmonize(path)
     metadata_cols = [c for c in df.columns if c.startswith("Metadata_")]
+    # Checkpoints are keyed by the input fingerprint, so a changed profile never
+    # reuses patient/drug results computed from older data
+    profile_cache_dir = (
+        results_dir / "cache" / slug / fingerprint(CODE_PATH, inputs)[:12]
+    )
 
     if not inter_patient_output_file.exists():
         calculate_inter_patient_mAP(

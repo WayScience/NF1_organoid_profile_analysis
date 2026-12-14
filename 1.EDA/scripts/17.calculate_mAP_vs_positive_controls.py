@@ -16,6 +16,7 @@
 # In[1]:
 
 
+import logging
 import pathlib
 import warnings
 from typing import Union
@@ -29,13 +30,16 @@ from tqdm.std import TqdmExperimentalWarning
 
 warnings.filterwarnings("ignore", category=TqdmExperimentalWarning)
 
+logging.getLogger("copairs").setLevel(logging.WARNING)
+
 root_dir, in_notebook = init_notebook()
 if in_notebook:
     import tqdm.notebook as tqdm
 else:
     import tqdm
 
-# In[2]:
+
+# In[ ]:
 
 
 REFERENCE_COL = "reference_index"
@@ -90,6 +94,21 @@ profile_types = [
     ),
 ]
 
+# (label, slug, path) for every profile type in the 2D + 3D combinatorics
+profile_types = [
+    ("2D Organoid", "2D_organoid", path_2d_organoid),
+    ("2D Single-cell", "2D_sc", path_2d_sc),
+]
+for _label, _slug, _stem in base_3d_profile_types:
+    for _mode in MODES:
+        profile_types.append(
+            (
+                f"{_label} ({MODE_LABELS[_mode]})",
+                f"{_slug}_{_mode}",
+                dir_3d_agg / f"{_stem}_{_mode}.parquet",
+            )
+        )
+
 results_dir = pathlib.Path(
     f"{root_dir}/1.EDA/results/mAP_vs_positive_controls"
 ).resolve()
@@ -115,15 +134,15 @@ def convert_2d_metadata_to_3d_metadata_style(df: pd.DataFrame) -> pd.DataFrame:
     # Keep the full patient_tumor value: some patients (e.g. NF0014) have multiple
     # tumor samples, so stripping to bare patient would merge distinct tumors together.
     df["Metadata_patient"] = df["Metadata_Biology_PatientTumor"]
+    # Drop rows with no treatment recorded (e.g. failed wells with all-NaN
+    # experiment metadata) rather than letting NaN propagate into
+    # Metadata_treatment_dose and break downstream sorting/grouping.
+    df = df.dropna(subset=["Metadata_Experiment_Treatment"]).reset_index(drop=True)
     df["Metadata_treatment_dose"] = (
         df["Metadata_Experiment_Treatment"]
         + "_"
         + df["Metadata_Experiment_Dose"].fillna(0).astype(float).astype(int).astype(str)
     )
-    # Some upstream Texture features contain corrupted inf values; treat like NaN
-    # so the existing NaN-handling in calculate_mAP covers them too.
-    feature_cols = [c for c in df.columns if not c.startswith("Metadata_")]
-    df[feature_cols] = df[feature_cols].replace([np.inf, -np.inf], np.nan)
     return df
 
 

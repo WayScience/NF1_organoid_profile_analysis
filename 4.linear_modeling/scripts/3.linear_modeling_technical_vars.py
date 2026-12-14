@@ -37,6 +37,10 @@ profile_dict = {
             root_dir,
             "4.linear_modeling/results/linear_modeling/organoid_norm_technical_model.parquet",
         ),
+        "mek_output_profile_path": pathlib.Path(
+            root_dir,
+            "4.linear_modeling/results/linear_modeling/organoid_norm_technical_model_mek_groups.parquet",
+        ),
     },
     "single_cell_fs": {
         "input_profile_path": pathlib.Path(
@@ -46,6 +50,10 @@ profile_dict = {
         "output_profile_path": pathlib.Path(
             root_dir,
             "4.linear_modeling/results/linear_modeling/sc_norm_technical_model.parquet",
+        ),
+        "mek_output_profile_path": pathlib.Path(
+            root_dir,
+            "4.linear_modeling/results/linear_modeling/sc_norm_technical_model_mek_groups.parquet",
         ),
     },
     "organoid_agg": {
@@ -57,6 +65,10 @@ profile_dict = {
             root_dir,
             "4.linear_modeling/results/linear_modeling/organoid_agg_technical_model.parquet",
         ),
+        "mek_output_profile_path": pathlib.Path(
+            root_dir,
+            "4.linear_modeling/results/linear_modeling/organoid_agg_technical_model_mek_groups.parquet",
+        ),
     },
     "single_cell_agg": {
         "input_profile_path": pathlib.Path(
@@ -67,6 +79,10 @@ profile_dict = {
             root_dir,
             "4.linear_modeling/results/linear_modeling/single_cell_agg_technical_model.parquet",
         ),
+        "mek_output_profile_path": pathlib.Path(
+            root_dir,
+            "4.linear_modeling/results/linear_modeling/single_cell_agg_technical_model_mek_groups.parquet",
+        ),
     },
 }
 
@@ -75,6 +91,19 @@ manhattan_distance_df = pd.read_parquet(
         root_dir,
         "4.linear_modeling/results/well_manhattan_distance/well_manhattan_distance.parquet",
     )
+)
+
+# MEK inhibitor (MEKi) groups, as in 5.differential_analysis/8.calculate_mek_signatures:
+# "All MEKi" pools every MEK drug x dose into one treatment level, and each
+# drug x dose is its own group
+MEK_DRUGS = ["Binimetinib", "Mirdametinib", "Trametinib", "Selumetinib"]
+MEK_DOSES = (1.0, 10.0)
+POOLED_MEK_GROUP = "All MEKi"
+MEK_GROUPS = {
+    POOLED_MEK_GROUP: [(drug, dose) for drug in MEK_DRUGS for dose in MEK_DOSES]
+}
+MEK_GROUPS.update(
+    {f"{drug} {dose:g} uM": [(drug, dose)] for drug in MEK_DRUGS for dose in MEK_DOSES}
 )
 
 
@@ -128,7 +157,14 @@ manhattan_distance_df = pd.read_parquet(
 # - **p-value** / **FDR**: Significance of each term (`pvalue`), Benjamini-Hochberg corrected per term (`pvalue_fdr`).
 # - **Variance shares**: each term's type II sum of squares as a % of the total variance (`term_pct_of_total_var`), and the residual share (`residual_pct`).
 #
-# **Profiles and outputs.** The same four profiles as `2.linear_modeling` are refit with the technical covariates and saved to `results/linear_modeling/` as `organoid_norm_technical_model.parquet`, `sc_norm_technical_model.parquet`, `organoid_agg_technical_model.parquet` and `single_cell_agg_technical_model.parquet`. The well Manhattan distance comes from `1.calculate_well_manhattan_distance`. As in step 2, positional (`CMI`) columns and the `NF0037_T1_CQ1` patient are dropped, the dose and unit are appended to the treatment, features are fit in parallel chunks (`joblib`), and a profile whose output file already exists is skipped.
+# **Profiles and outputs.** The same four profiles as `2.linear_modeling` are refit with the technical covariates and saved to `results/linear_modeling/` as `organoid_norm_technical_model.parquet`, `sc_norm_technical_model.parquet`, `organoid_agg_technical_model.parquet` and `single_cell_agg_technical_model.parquet`. The well Manhattan distance comes from `1.calculate_well_manhattan_distance`. As in step 2, positional (`CMI`) columns and the `NF0037_T1_CQ1` patient are dropped, the dose and unit are appended to the treatment, features are fit in parallel chunks (`joblib`), and a profile whose output files already exist is skipped.
+#
+# **MEKi groups.** As in `5.differential_analysis/8.calculate_mek_signatures`, the MEK inhibitors (Binimetinib, Mirdametinib, Trametinib, Selumetinib at 1 and 10 uM) are also modeled in two groupings:
+#
+# - **Pooled** (`mek_group = "All MEKi"`): every MEK drug x dose well of a patient is relabeled as one `All MEKi` treatment level and fit vs DMSO with the same model specification.
+# - **Individual** (`mek_group = "<drug> <dose> uM"`): one model per MEK drug x dose vs DMSO, the same fits as in the main output.
+#
+# Both are saved to `results/linear_modeling/<profile>_technical_model_mek_groups.parquet` with `mek_group`, `grouping` (`pooled` / `individual`) and `Metadata_Biology_TumorType` columns. There, `pvalue_fdr` is rerun per term x `mek_group`, so each MEKi group is its own family of tests. The main `<profile>_technical_model.parquet` does not contain the pooled fits, and its FDR (per term) is unchanged. When only the MEKi group output is missing, only the MEKi group models are fit (the pooled model plus the 8 MEK drug x dose models per patient).
 #
 
 # In[3]:
@@ -140,33 +176,6 @@ lm_equation_terms = (
     "+ manhattan_distance_from_center "
     "+ cell_x_position + cell_y_position + cell_z_position + cell_z_depth"
 )
-
-
-# In[6]:
-
-
-linear_modeling_results_df["feature"]
-
-
-# In[9]:
-
-
-[x for x in df.columns if "Metadata" in x]
-
-
-# In[10]:
-
-
-df["Metadata_Location_Organoid_CenterX"]
-
-
-# In[5]:
-
-
-linear_modeling_results_df["feature"].str.split("_", n=3, expand=True)
-
-
-# In[ ]:
 
 
 # In[4]:
@@ -310,14 +319,111 @@ def fit_feature_chunk(
     return pd.DataFrame(linear_modeling_results_dict)
 
 
+def tidy_model_results(results_df, sanitized_to_original_col_map):
+    """Split the feature names into their parts and restore the original names.
+
+    Parameters
+    ----------
+    results_df : pd.DataFrame
+        Long-form fit results, with the formula-safe (sanitized) feature names.
+    sanitized_to_original_col_map : dict
+        Sanitized feature name -> original feature name.
+
+    Returns
+    -------
+    pd.DataFrame
+        The results with Compartment / Channel / Feature_type / Measurement
+        columns and the original feature names in ``feature``.
+    """
+    # map the sanitized feature names back to their original (pre-".": removal)
+    # names so downstream consumers loading this parquet in any other
+    # env/notebook can recover the native column name without needing access
+    # to the sanitization logic above
+    results_df["feature_original"] = results_df["feature"].map(
+        sanitized_to_original_col_map
+    )
+    # split the feature column into multiple columns
+    # feature names follow the pattern: Compartment_Channel_Feature_type_Measurement
+    results_df[["Compartment", "Channel", "Feature_type", "Measurement"]] = results_df[
+        "feature"
+    ].str.split("_", n=3, expand=True)
+
+    # if feature type is area shape then make the measurement the channel and
+    # set the channel to None
+    # this because area size shape features are not channel specific
+    area_shape = results_df["Feature_type"] == "AreaSizeShape"
+    results_df.loc[area_shape, "Measurement"] = results_df["Channel"]
+    results_df.loc[area_shape, "Channel"] = None
+    # set compartment to None if is adjacent
+    # this is because adjacent features are not compartment specific
+    results_df.loc[results_df["Compartment"] == "adjacent", "Compartment"] = None
+    # map the features back to their original names inplace such that the
+    # original feature names are preserved in the output parquet and can be used
+    # for downstream grouping/merging without needing to re-run the sanitization
+    results_df["feature"] = results_df["feature_original"]
+    return results_df
+
+
+def add_term_fdr(results_df, group_columns):
+    """Benjamini-Hochberg FDR of ``pvalue``, run separately per group.
+
+    Parameters
+    ----------
+    results_df : pd.DataFrame
+        Long-form fit results with a ``pvalue`` column.
+    group_columns : list
+        Columns that define one hypothesis-testing family (e.g. ``["term"]``).
+
+    Returns
+    -------
+    pd.DataFrame
+        The results with a ``pvalue_fdr`` column.
+    """
+    results_df = results_df.reset_index(drop=True)
+    results_df["pvalue_fdr"] = float("nan")
+    for group_index in results_df.groupby(group_columns).groups.values():
+        # a handful of models are degenerate (e.g. a constant feature for one
+        # patient/combo) and produce a NaN p-value; multipletests propagates a
+        # single NaN to every p-value in the array, so those rows must be
+        # excluded from the correction rather than passed through -- they stay
+        # pvalue_fdr=NaN (never significant) rather than corrupting every
+        # other row's FDR value in this group
+        valid_index = results_df.loc[group_index].dropna(subset=["pvalue"]).index
+        pvals = results_df.loc[valid_index, "pvalue"].values
+        _, pvals_fdr, _, _ = multipletests(pvals, method="fdr_bh")
+        results_df.loc[valid_index, "pvalue_fdr"] = pvals_fdr
+    return results_df
+
+
+# patient -> tumor type, for the MEKi group output (the aggregated profiles
+# carry no tumor type column of their own)
+patient_tumor_type_map = (
+    pd.read_parquet(
+        profile_dict["organoid_fs"]["input_profile_path"],
+        columns=["Metadata_Biology_PatientTumor", "Metadata_Biology_TumorType"],
+    )
+    .dropna()
+    .drop_duplicates("Metadata_Biology_PatientTumor")
+    .set_index("Metadata_Biology_PatientTumor")["Metadata_Biology_TumorType"]
+)
+
 for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     # set the output dictionary for linear modeling results
     # per profile. Results are stored long-form: one row per
     # (combo, feature, term), where "term" identifies which piece of
     # the model specification the coefficient/pvalue belongs to
     # (treatment and each entry in numeric_covariates).
-    if profile_dict[profile]["output_profile_path"].exists():
-        continue  # skip if the output already exists
+    output_path = profile_dict[profile]["output_profile_path"]
+    mek_output_path = profile_dict[profile]["mek_output_profile_path"]
+    # every treatment/dose model is only fit when the main output is missing;
+    # the MEKi group models (pooled "All MEKi" plus each MEK drug x dose) only
+    # when the MEKi group output is missing. The MEKi group output always
+    # refits its own individual MEK models so it never mixes in a main output
+    # made from an older version of the input profile
+    fit_individual = not output_path.exists()
+    fit_mek_groups = not mek_output_path.exists()
+    if not (fit_individual or fit_mek_groups):
+        continue  # skip if both outputs already exist
 
     df = pd.read_parquet(profile_dict[profile]["input_profile_path"])
 
@@ -343,7 +449,7 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     df["Metadata_Experiment_TreatmentFull"] = (
         df["Metadata_Experiment_Treatment"].astype(str)
         + "_"
-        + df["Metadata_Experiment_Dose"].astype(str)
+        + df["Metadata_Experiment_Dose"].map("{:g}".format)
         + df["Metadata_Experiment_Unit"].astype(str)
     )
     # map each combined treatment label back to its raw drug name and
@@ -360,6 +466,34 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
         .drop_duplicates()
         .set_index("Metadata_Experiment_TreatmentFull")
     )
+    # combined treatment label -> MEKi group, for every individual MEK drug x
+    # dose; the pooled label maps to itself
+    mek_label_to_group = {POOLED_MEK_GROUP: POOLED_MEK_GROUP}
+    for mek_group, mek_conditions in MEK_GROUPS.items():
+        if mek_group == POOLED_MEK_GROUP:
+            continue
+        for drug, dose in mek_conditions:
+            condition_mask = (df["Metadata_Experiment_Treatment"] == drug) & (
+                df["Metadata_Experiment_Dose"] == dose
+            )
+            for label in df.loc[
+                condition_mask, "Metadata_Experiment_TreatmentFull"
+            ].unique():
+                mek_label_to_group[label] = mek_group
+    individual_mek_labels = [
+        label for label in mek_label_to_group if label != POOLED_MEK_GROUP
+    ]
+    # the pooled group inherits the MEK drugs' therapeutic category
+    treatment_meta.loc[POOLED_MEK_GROUP] = [
+        POOLED_MEK_GROUP,
+        "/".join(
+            sorted(
+                treatment_meta.loc[
+                    individual_mek_labels, "Metadata_Experiment_TherapeuticCategories"
+                ].unique()
+            )
+        ),
+    ]
 
     # build the count covariates used in the model specification:
     # cell count, organoid count, and cell/organoid count
@@ -488,19 +622,37 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
         # to compare against if the patient has no DMSO rows
         if dmso_label not in df_pat["Metadata_Experiment_TreatmentFull"].unique():
             continue
+        # (combo, rows to fit it on): the individual grouping fits each
+        # treatment/dose vs DMSO on the patient's own rows (only the MEK drug x
+        # doses when just the MEKi group output is being made)
         combo_list = [
-            (dmso_label, i)
+            ((dmso_label, i), df_pat)
             for i in df_pat["Metadata_Experiment_TreatmentFull"].unique()
-            if i != dmso_label
+            if i != dmso_label and (fit_individual or i in individual_mek_labels)
         ]
-        for combo in combo_list:
+        # the MEKi grouping pools every MEK drug x dose well into a single
+        # "All MEKi" treatment level and fits it vs DMSO; the per drug x dose
+        # MEKi groups are the individual fits above
+        is_mek = df_pat["Metadata_Experiment_TreatmentFull"].isin(individual_mek_labels)
+        if fit_mek_groups and is_mek.any():
+            df_pooled = df_pat.loc[
+                is_mek | (df_pat["Metadata_Experiment_TreatmentFull"] == dmso_label)
+            ].copy()
+            df_pooled.loc[
+                df_pooled["Metadata_Experiment_TreatmentFull"].isin(
+                    individual_mek_labels
+                ),
+                "Metadata_Experiment_TreatmentFull",
+            ] = POOLED_MEK_GROUP
+            combo_list.append(((dmso_label, POOLED_MEK_GROUP), df_pooled))
+        for combo, df_source in combo_list:
             drug_name = treatment_meta.loc[combo[1], "Metadata_Experiment_Treatment"]
             therapeutic_category = treatment_meta.loc[
                 combo[1], "Metadata_Experiment_TherapeuticCategories"
             ]
 
-            df_trt = df_pat.loc[
-                df_pat["Metadata_Experiment_TreatmentFull"].isin(combo)
+            df_trt = df_source.loc[
+                df_source["Metadata_Experiment_TreatmentFull"].isin(combo)
             ].copy()
             # order the treatment column to ensure DMSO is first (reference level)
             df_trt["Metadata_Experiment_TreatmentFull"] = pd.Categorical(
@@ -535,71 +687,56 @@ for profile in tqdm(profile_dict.keys(), desc="Loading profiles"):
     # return_as="generator" yields results in submission order (so the row
     # order matches a serial run) while letting tqdm track progress
     chunk_results = Parallel(n_jobs=N_JOBS, return_as="generator")(fit_tasks)
-    linear_modeling_results_df = pd.concat(
-        list(
-            tqdm(
-                chunk_results,
-                total=len(fit_tasks),
-                desc=f"{profile}: fitting models",
-                unit="task",
-            )
+    linear_modeling_results_df = tidy_model_results(
+        pd.concat(
+            list(
+                tqdm(
+                    chunk_results,
+                    total=len(fit_tasks),
+                    desc=f"{profile}: fitting models",
+                    unit="task",
+                )
+            ),
+            ignore_index=True,
         ),
-        ignore_index=True,
+        sanitized_to_original_col_map,
     )
-    # map the sanitized feature names back to their original (pre-".": removal)
-    # names so downstream consumers loading this parquet in any other
-    # env/notebook can recover the native column name without needing access
-    # to the sanitization logic above
-    linear_modeling_results_df["feature_original"] = linear_modeling_results_df[
-        "feature"
-    ].map(sanitized_to_original_col_map)
-    # split the feature column into multiple columns
-    # feature names follow the pattern: Compartment_Channel_Feature_type_Measurement
-    linear_modeling_results_df[
-        ["Compartment", "Channel", "Feature_type", "Measurement"]
-    ] = linear_modeling_results_df["feature"].str.split("_", n=3, expand=True)
+    is_pooled = (
+        linear_modeling_results_df["Metadata_Experiment_Treatment"] == POOLED_MEK_GROUP
+    )
 
-    # if feature type is area shape then make the measurement the channel and
-    # set the channel to None
-    # this because area size shape features are not channel specific
-    linear_modeling_results_df.loc[
-        linear_modeling_results_df["Feature_type"] == "AreaSizeShape", "Measurement"
-    ] = linear_modeling_results_df["Channel"]
-    linear_modeling_results_df.loc[
-        linear_modeling_results_df["Feature_type"] == "AreaSizeShape", "Channel"
-    ] = None
-    # set compartment to None if is adjacent
-    # this is because adjacent features are not compartment specific
-    linear_modeling_results_df.loc[
-        linear_modeling_results_df["Compartment"] == "adjacent", "Compartment"
-    ] = None
-
-    # run FDR on the p-values, separately per term since each term is its
-    # own hypothesis-testing family (different scale/behavior of p-values)
-    linear_modeling_results_df["pvalue_fdr"] = float("nan")
-    for term, group_index in linear_modeling_results_df.groupby("term").groups.items():
-        # a handful of models are degenerate (e.g. a constant feature for one
-        # patient/combo) and produce a NaN p-value; multipletests propagates a
-        # single NaN to every p-value in the array, so those rows must be
-        # excluded from the correction rather than passed through -- they stay
-        # pvalue_fdr=NaN (never significant) rather than corrupting every
-        # other row's FDR value in this term
-        valid_index = (
-            linear_modeling_results_df.loc[group_index].dropna(subset=["pvalue"]).index
+    # individual grouping: one model per treatment/dose vs DMSO. Run FDR on
+    # the p-values, separately per term since each term is its own
+    # hypothesis-testing family (different scale/behavior of p-values)
+    if fit_individual:
+        individual_results_df = add_term_fdr(
+            linear_modeling_results_df.loc[~is_pooled], ["term"]
         )
-        pvals = linear_modeling_results_df.loc[valid_index, "pvalue"].values
-        _, pvals_fdr, _, _ = multipletests(pvals, method="fdr_bh")
-        linear_modeling_results_df.loc[valid_index, "pvalue_fdr"] = pvals_fdr
-    # map the features back to their original names inplace such that the
-    # original feature names are preserved in the output parquet and can be used
-    # for downstream grouping/merging without needing to re-run the sanitization
-    linear_modeling_results_df["feature"] = linear_modeling_results_df[
-        "feature_original"
-    ]
-    # Save the updated DataFrame with FDR p-values
-    profile_dict[profile]["output_profile_path"].parent.mkdir(
-        parents=True, exist_ok=True
-    )
-    linear_modeling_results_df.to_parquet(
-        profile_dict[profile]["output_profile_path"], index=False
-    )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        individual_results_df.to_parquet(output_path, index=False)
+
+    # MEKi groups: the pooled "All MEKi" fits plus the individual MEK drug x
+    # dose fits. FDR is rerun per term x mek_group (as in
+    # 5.differential_analysis/8.calculate_mek_signatures), so each MEKi group
+    # is its own family and the pooled fits do not change the main output
+    if fit_mek_groups:
+        mek_results_df = linear_modeling_results_df.loc[
+            is_pooled
+            | linear_modeling_results_df["Metadata_Experiment_Treatment"].isin(
+                individual_mek_labels
+            )
+        ].copy()
+        mek_results_df["mek_group"] = mek_results_df[
+            "Metadata_Experiment_Treatment"
+        ].map(mek_label_to_group)
+        mek_results_df["grouping"] = (
+            mek_results_df["mek_group"]
+            .eq(POOLED_MEK_GROUP)
+            .map({True: "pooled", False: "individual"})
+        )
+        mek_results_df["Metadata_Biology_TumorType"] = mek_results_df[
+            "Metadata_Biology_PatientTumor"
+        ].map(patient_tumor_type_map)
+        mek_results_df = add_term_fdr(mek_results_df, ["term", "mek_group"])
+        mek_output_path.parent.mkdir(parents=True, exist_ok=True)
+        mek_results_df.to_parquet(mek_output_path, index=False)

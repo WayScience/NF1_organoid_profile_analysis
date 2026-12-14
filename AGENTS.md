@@ -32,3 +32,54 @@ Analysis files are numbered by pipeline order (`0.`, `1.`, `2.`, ...), not alpha
 
 ## Code
 Never print the full path of a file or directory, as this can expose sensitive information about the system's file structure.
+
+## Single-cell crop style: outlined cell on a dimmed background
+
+When showing single-cell image crops, highlight the cell of interest by outlining
+it and dimming everything around it. Keep the surroundings visible for context;
+do not mask them to black.
+
+### Crop
+- Take one z slice through the centre of the cell's nucleus (not a max projection).
+- Cut a square window centred on the cell's bounding box. Use the same pixel size
+  for every crop so all crops share one scale (default: 320 px at 0.101 µm/px).
+- Zero-pad where the window leaves the image.
+- Identify the cell by its object ID in the segmentation mask.
+
+### Composite (apply in this order)
+1. Contrast-stretch each channel, separately for each crop:
+   - black point: 25th percentile of the non-zero pixels in the whole crop
+   - white point: 99.5th percentile of the pixels inside the cell mask
+   - clip to 0-1
+2. Blend the channels additively using these RGB colours (0-1), then clip:
+   - DNA (0.0, 0.65, 0.84) cyan
+   - ER (0.0, 0.65, 0.32) green
+   - AGP (0.8, 0.0, 0.8) magenta
+   - Mito (0.84, 0.1, 0.11) red
+3. Dim every pixel outside the cell mask to 40% brightness (multiply by 0.4).
+4. Draw the outline last, so it is not dimmed: pure white, 1 px, on the inner
+   boundary of the mask (`skimage.segmentation.find_boundaries(mask, mode="inner")`).
+
+### Annotation
+- Panels are square with no axes or ticks, separated by narrow gaps.
+- Small white text at top left: treatment and dose, then sample ID.
+- For misclassified cells, add a bold black-on-yellow (#FFD92F) label at bottom
+  centre: "Predicted: <class>".
+- One white 10 µm scale bar in the first panel, and one stain colour legend below
+  the montage.
+
+### Cell selection and quality
+- Select cells by a stated, reproducible rule, never by hand. Default: order by
+  distance to the group's mean feature profile and take the first that pass the checks.
+- Skip a cell if its largest mask piece holds < 97% of the mask, its solidity is
+  < 0.8, a nucleus covers < 15% of it, or the median DNA intensity in the nucleus is
+  < 3x the median outside all cells.
+- Take no two examples of a class from the same image.
+
+### Disclose in the figure legend
+- The selection rule and quality filters.
+- That surroundings are dimmed.
+- That contrast is set per crop and channel, so brightness cannot be compared
+  between crops.
+
+The channel colours, crop size, pixel size and thresholds are specific to this dataset, so change them if you use the agent file elsewhere. If you only want the visual style, drop the "Cell selection and quality" section and the first item under the legend disclosures.

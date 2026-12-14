@@ -183,8 +183,8 @@ results_dir = pathlib.Path(root_dir, "5.differential_analysis/results")
 results_dir.mkdir(parents=True, exist_ok=True)
 
 profile_dict = {
-    "organoid": pathlib.Path(profiles_dir, "organoid_norm_sc_agg_profiles.parquet"),
-    "single_cell": pathlib.Path(profiles_dir, "sc_norm_sc_agg_profiles.parquet"),
+    "organoid": pathlib.Path(profiles_dir, "organoid_norm_agg_from_norm.parquet"),
+    "single_cell": pathlib.Path(profiles_dir, "sc_norm_agg_from_norm.parquet"),
 }
 well_position_output_path = pathlib.Path(results_dir, "plate_position_wells.parquet")
 position_global_output_path = pathlib.Path(

@@ -167,7 +167,6 @@ def plot_decomposed_variance(df, model_name, level_order=None, save_path=None):
 
 for lm_name, lm_dict in lm_results_dict.items():
     if not lm_dict["input_profile_path"].exists():
-        print(f"skipping {lm_name}: {lm_dict['input_profile_path']} not found")
         continue
     df = pd.read_parquet(lm_dict["input_profile_path"])
     # one row per (fitted model, term): the share of that model's total variance
@@ -219,7 +218,6 @@ for lm_name, lm_dict in lm_results_dict.items():
 model_dfs = []
 for name, (file_name, profile, model_type) in lm_files.items():
     if not (lm_results_path / file_name).exists():
-        print(f"skipping {name}: {file_name} not found")
         continue
     df = pd.read_parquet(lm_results_path / file_name).rename(columns=rename_map)
     # the technical model repeats the treatment term name in the `term` column;
@@ -300,7 +298,6 @@ plt.show()
 win_summary = []
 for lm_name, lm_dict in lm_results_dict.items():
     if not lm_dict["input_profile_path"].exists():
-        print(f"skipping {lm_name}: {lm_dict['input_profile_path']} not found")
         continue
     df = pd.read_parquet(lm_dict["input_profile_path"])
     # explained vs residual variance is a property of the whole model
@@ -355,18 +352,17 @@ win_summary
 
 # # 4. The highest-explained models: which features and variates?
 #
-# For each LM the models with the largest explained variance (lowest `residual_pct`) are ranked. The top few are drawn as stacked variance decompositions; the larger top set is used to count which variate dominates each model and which feature families (compartment, channel, feature type) they come from.
+# For each LM the models with the largest explained variance (lowest `residual_pct`) are ranked. The top few are drawn as explained + residual bars (these two sum to 100%) next to each term's type II share. Type II shares are marginal contributions: correlated terms share variance that no term is credited with, so they do not add up to the explained share and are not stacked; the larger top set is used to count which variate dominates each model and which feature families (compartment, channel, feature type) they come from.
 
 # In[7]:
 
 
-TOP_N_PLOT = 20  # models drawn as stacked bars
+TOP_N_PLOT = 20  # models drawn individually
 TOP_N_SUMMARY = 500  # models used to count dominant variates / feature families
 family_cols = ["Compartment", "Channel", "Feature_type"]
 
 for lm_name, lm_dict in lm_results_dict.items():
     if not lm_dict["input_profile_path"].exists():
-        print(f"skipping {lm_name}: {lm_dict['input_profile_path']} not found")
         continue
     df = pd.read_parquet(lm_dict["input_profile_path"]).rename(columns=rename_map)
     df["model_id"] = df["patient"] + " | " + df["treatment"] + " | " + df["feature"]
@@ -378,29 +374,40 @@ for lm_name, lm_dict in lm_results_dict.items():
     top_df = df.loc[df["model_id"].isin(top_ids)]
     top_df.to_parquet(top_dir / f"{lm_name}_top_models.parquet", index=False)
 
-    # 1. stacked variance decomposition of the very best models
+    # 1. the very best models: explained + residual is the only additive partition,
+    # so the type II term shares (marginal, non-additive) get their own panel
     plot_ids = list(top_ids.head(TOP_N_PLOT))
-    stacked = (
+    residual = models_df.set_index("model_id").loc[plot_ids, "residual_pct"]
+    partition = pd.DataFrame({"explained": 100 - residual, "residual": residual})
+    term_shares = (
         top_df.loc[top_df["model_id"].isin(plot_ids)]
         .pivot(index="model_id", columns="term", values="term_pct_of_total_var")
         .loc[plot_ids]
     )
-    stacked["residual"] = models_df.set_index("model_id").loc[plot_ids, "residual_pct"]
-    fig, ax = plt.subplots(figsize=(14, 0.45 * TOP_N_PLOT + 2))
-    stacked.plot(kind="barh", stacked=True, ax=ax, width=0.8)
-    ax.invert_yaxis()
+    fig, (ax, ax_terms) = plt.subplots(
+        1, 2, figsize=(28, 0.45 * TOP_N_PLOT + 2), sharey=True
+    )
+    partition.plot(
+        kind="barh", stacked=True, ax=ax, width=0.8, color=["tab:blue", "lightgrey"]
+    )
     ax.set_xlabel("% of total variance")
     ax.set_ylabel("")
-    ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), title="Term")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2)
+    ax.set_title("Explained vs residual variance", fontsize=12)
+    for term in term_shares.columns:
+        ax_terms.scatter(term_shares[term], range(len(plot_ids)), s=60, label=term)
+    ax_terms.set_xlabel("type II share (%)")
+    ax_terms.legend(loc="center left", bbox_to_anchor=(1, 0.5), title="Term")
+    ax_terms.set_title(
+        "Marginal (type II) share of each term\nnon-additive: do not sum to explained",
+        fontsize=12,
+    )
+    ax.invert_yaxis()  # shared with ax_terms: best-explained model on top
     fig.suptitle(
-        f"Variance explained by each term in the {TOP_N_PLOT} best-explained models",
+        f"Variance explained in the {TOP_N_PLOT} best-explained models\n"
+        f"{lm_name}: one row per fitted model (patient | treatment | feature)",
         y=1.02,
         va="bottom",
-    )
-    ax.set_title(
-        f"{lm_name}: one bar per fitted model (patient | treatment | feature)\n"
-        "bars sum to 100% of that model's variance",
-        fontsize=10,
     )
     fig.tight_layout()
     pdfs.savefig(fig, pdf_path, bbox_inches="tight")

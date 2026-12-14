@@ -37,7 +37,10 @@
 
 import argparse
 import gc
+import hashlib
+import json
 import pathlib
+import shutil
 import warnings
 
 import numpy as np
@@ -191,7 +194,7 @@ def covariate_sds(profile):
     raw["treatment_full"] = (
         raw["Metadata_Experiment_Treatment"].astype(str)
         + "_"
-        + raw["Metadata_Experiment_Dose"].astype(str)
+        + raw["Metadata_Experiment_Dose"].map("{:g}".format)
         + raw["Metadata_Experiment_Unit"].astype(str)
     )
     dmso = raw.loc[
@@ -305,6 +308,10 @@ membership["class"].value_counts().reindex(classes).fillna(0).astype(int).to_fra
 # For one treatment and one class, every feature is assigned to the exact set of patients in which it has that
 # class. Patient membership is packed into a bitmask per feature and combinations are counted with
 # `np.unique`.
+#
+# The per-panel tables and the combined tables are cached. `upset_cache_fingerprint.parquet` identifies the model
+# fits, covariate SDs and arguments they were made from; when it does not match the current run, both cache levels
+# are deleted and rebuilt.
 
 # In[ ]:
 
@@ -338,6 +345,44 @@ STATUS_COLS = ["class", "treatment", "status", "reason"]
 
 summary_dir = results_path / "upset_intermediate" / "summary"
 status_dir = results_path / "upset_intermediate" / "status"
+concated_summary_path = results_path / "upset_top_combinations.parquet"
+concated_status_path = results_path / "upset_panel_status.parquet"
+fingerprint_path = results_path / "upset_cache_fingerprint.parquet"
+
+
+def upset_fingerprint():
+    """Hash of everything the UpSet tables depend on: model fits, covariate SDs and arguments."""
+    with lm_path.open("rb") as f:
+        lm_digest = hashlib.file_digest(f, "sha256").hexdigest()
+    inputs = {
+        "lm": lm_digest,
+        "sds": hashlib.sha256(sds.to_csv(index=False).encode()).hexdigest(),
+        "profile": args.profile,
+        "groups": args.groups,
+        "fdr_max": args.fdr_max,
+        "effect_min": args.effect_min,
+        "top_n": args.top_n,
+        "min_subset_size": args.min_subset_size,
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+# reuse the cached panels and combined tables only when they were made from the same inputs
+fingerprint = upset_fingerprint()
+if (
+    not fingerprint_path.exists()
+    or pd.read_parquet(fingerprint_path)["fingerprint"].item() != fingerprint
+):
+    print("UpSet cache missing or made from other inputs; rebuilding it")
+    fingerprint_path.unlink(missing_ok=True)
+    concated_summary_path.unlink(missing_ok=True)
+    concated_status_path.unlink(missing_ok=True)
+    if summary_dir.parent.exists():
+        shutil.rmtree(summary_dir.parent)
+    # written once the old caches are gone, so an interrupted build can resume
+    pd.DataFrame({"fingerprint": [fingerprint]}).to_parquet(
+        fingerprint_path, index=False
+    )
 
 combos_all = None
 
@@ -423,9 +468,6 @@ def concat_dir(directory, columns):
     return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame(columns=columns)
 
 
-concated_summary_path = results_path / "upset_top_combinations.parquet"
-concated_status_path = results_path / "upset_panel_status.parquet"
-
 if concated_summary_path.exists() and concated_status_path.exists():
     upset_summary = pd.read_parquet(concated_summary_path)
     upset_status = pd.read_parquet(concated_status_path)
@@ -479,21 +521,28 @@ def scaled_log_matrix(matrix, name):
     return mat
 
 
+def leaf_order(values):
+    """Ward dendrogram order of the rows of `values`; the existing order when there are fewer than two."""
+    if len(values) < 2:
+        return range(len(values))
+    return leaves_list(linkage(values, method="ward"))
+
+
 def cluster_orders(matrix, name):
     """Ward / Euclidean dendrogram order of the rows (patient|treatment) and columns (classes) of the
-    column min-max scaled log1p matrix, as used for the clustermap drawn in the plot notebook."""
+    column min-max scaled log1p matrix, as used for the clustermap drawn in the plot notebook. A matrix
+    that is empty or has only constant columns has nothing to cluster and keeps its existing order."""
     mat = scaled_log_matrix(matrix, name)
+    if mat.empty:
+        return (
+            pd.DataFrame({"row_order": [f"{p}|{t}" for p, t in matrix.index]}),
+            pd.DataFrame({"column_order": list(matrix.columns)}),
+        )
     scaled = ((mat - mat.min()) / (mat.max() - mat.min())).to_numpy()
     keys = [f"{p}|{t}" for p, t in mat.index]
-    row_order = pd.DataFrame(
-        {"row_order": [keys[i] for i in leaves_list(linkage(scaled, method="ward"))]}
-    )
+    row_order = pd.DataFrame({"row_order": [keys[i] for i in leaf_order(scaled)]})
     col_order = pd.DataFrame(
-        {
-            "column_order": [
-                mat.columns[i] for i in leaves_list(linkage(scaled.T, method="ward"))
-            ]
-        }
+        {"column_order": [mat.columns[i] for i in leaf_order(scaled.T)]}
     )
     return row_order, col_order
 
@@ -546,6 +595,13 @@ def parse_feature(name):
 
 PARTS = ["compartment", "channel", "feature_type", "measurement"]
 treatment_only = membership.loc[membership["class"] == "T"].copy()
+# remove the previous run's Task C / D tables first: 8 plots whatever is there, so a run
+# without treatment-only hits must not leave them behind
+for old_table in (
+    *results_path.glob("treatment_only_*.parquet"),
+    *results_path.glob("top_shared_features_*.parquet"),
+):
+    old_table.unlink()
 if treatment_only.empty:
     print("no treatment-only (class T) memberships; is 'treatment' in --groups?")
 else:
