@@ -5,8 +5,7 @@ Each model compares one treatment with DMSO within a single patient:
 
 ```text
 feature ~ treatment + cell_count + organoid_count + cell_per_organoid_count                      (2.linear_modeling)
-        + manhattan_distance_from_center + cell_x_position + cell_y_position
-        + cell_z_position + cell_z_depth                                                          (3.linear_modeling_technical_vars)
+        + cell_x_position + cell_y_position + cell_z_position + cell_z_depth                     (3.linear_modeling_technical_vars)
 ```
 
 For every model and term the results store the coefficient, the p-value, the Benjamini-Hochberg FDR (`pvalue_fdr`, corrected separately per term across all features, treatments and patients), R2 / adjusted R2, and the variance shares (`term_pct_of_total_var` from type II sums of squares, `residual_pct`).
@@ -25,7 +24,7 @@ Python steps run in the `uv` environment and R (ggplot2) steps run in the `uvr` 
 | `2.linear_modeling` | Python | Treatment + count covariate models for four profiles (organoid, single cell, and their well-aggregated versions) | `results/linear_modeling/{organoid_norm,sc_norm,organoid_agg,single_cell_agg}.parquet` |
 | `3.linear_modeling_technical_vars` | Python | Same four profiles refit with the plate-position and cell-position covariates; also fits the MEKi groups (pooled "All MEKi" vs DMSO, plus each MEK drug x dose) | `results/linear_modeling/<profile>_technical_model.parquet`, `results/linear_modeling/<profile>_technical_model_mek_groups.parquet` |
 | `4.variance_decomposition` | Python | Where the variance goes, and why so much of it is residual | `figures/variance_decomposition/variance_decomposition.pdf` (all figures in one pdf), `results/decomposed_variance/`, `results/residual_diagnostics/`, `results/variate_vs_residual/`, `results/top_models/` |
-| `5.calculate_variate_importance` | Python | Venn / UpSet tables of which features are hits for which term (`sc_norm` fits, original and technical models) | `results/variate_importance/` |
+| `5.calculate_variate_importance` | Python | Venn / UpSet tables of which features are hits for which term (well-aggregated single-cell fits, original and technical models) | `results/variate_importance/` |
 | `6.plot_variate_importance` | R | Venn / UpSet plots, treatment-only co-occurrence heatmaps, title-free multiresult-figure subpanels | `figures/variate_importance/` (subpanels in `multiresult_figure_subpanels/`) |
 | `7.calculate_variate_class_upsets_and_clustermap` | Python | Variate-class membership, patient UpSets, patient x treatment clustermaps, treatment-only features | `results/variate_class_plots/<tag>/` |
 | `8.plot_variate_class_upsets_and_clustermap` | R | Plots for step 7: titled patient UpSets (one pdf per class), clustermaps, treatment-only and shared-feature plots | `figures/variate_class_plots/<figure_name>/` |
@@ -34,7 +33,7 @@ Python steps run in the `uv` environment and R (ggplot2) steps run in the `uvr` 
 | `11.assembled_multiresult_figure` | R | Multi-panel summary figure from the outputs of 6 and 9 | `figures/headline_results_figure/multiresult_figure.png` |
 | `12.plot_mek_group_linear_models` | R | Port of `5.differential_analysis/9.plot_mek_signatures` to the step-3 MEKi group models, with the step-3 staurosporine 10 nM vs DMSO model (FDR rerun per term on its fits only) as a positive control: significant feature counts per term, features significant only for treatment (no other term significant) per patient and per tumor type, UpSets of shared treatment features across MEKi groups, VolumeSizeShape treatment-coefficient distributions per feature across MEKi groups (well-aggregated models only; plus nuclei extent, nuclei volume, and cell volume by tumor type, as coefficients and as well-level feature values), feature categories, recurrence across patients | `figures/mek_group_linear_models/`, `results/linear_modeling/mek_group_treatment_unique_features.parquet` |
 
-Step 7 is configurable from the command line (`python scripts/7.calculate_variate_class_upsets_and_clustermap.py --help`); its run tag (for example `sc_T-O-C-N-M-X-Y-Z-D`) names its results folder.
+Step 7 is configurable from the command line (`python scripts/7.calculate_variate_class_upsets_and_clustermap.py --help`); its run tag (for example `sc_T-O-C-N-X-Y-Z-D`) names its results folder.
 Step 8 plots one run: set `tag` in its parameter cell (the figures go to `figure_name`, `sc_technical_model_results` for the default tag).
 Step 8 reads the top treatment-only features from step 7's tables, so it always matches step 7's `--top-features`.
 
