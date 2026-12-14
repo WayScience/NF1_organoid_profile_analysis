@@ -34,10 +34,10 @@ within_type_path <- file.path(module_dir, "results", "baseline_within_tumor_type
 scores_path <- file.path(module_dir, "results", "baseline_pca_scores.parquet")
 drivers_path <- file.path(module_dir, "results", "pca_drivers.parquet")
 figures_dir <- file.path(module_dir, "figures")
-baseline_panel_path <- file.path(figures_dir, "baseline_panel.pdf")
-# the panel's plots, one per page: read by assembled_figure_3.ipynb, which deletes them once
-# they are in the pages of the individual plots
+# the panel, and its plots one per page: read by assembled_figure_3.ipynb, which deletes them
+# once they are in the figure and in the pages of the individual plots
 panels_dir <- file.path(figures_dir, "panels")
+baseline_panel_path <- file.path(panels_dir, "baseline_panel.pdf")
 individual_plots_path <- file.path(panels_dir, "baseline_panel_plots.pdf")
 dir.create(panels_dir, recursive = TRUE, showWarnings = FALSE)
 # as a script, drawing the heatmaps would otherwise open the default device and leave Rplots.pdf
@@ -57,10 +57,10 @@ RASTER_DPI <- 600
 PAGE_WIDTH <- 12.5
 HEATMAP_HEIGHT <- 10.5
 PCA_HEIGHT <- 5.8
-# Panel identifiers of this panel's plots, and their size on this page: 24 pt prints as 18 pt
-# once the panel is scaled to its place in Figure 3 (page width 12.5 in, figure width 9.6 in).
-TAGS <- LETTERS[10:13]
-TAG_SIZE <- 24
+# Panel identifiers of this panel's plots, and their size on this page: 26 pt prints as 18 pt
+# once the panel is scaled to its place in Figure 3 (page width 12.5 in, figure width 8.6 in).
+TAGS <- LETTERS[1:4]
+TAG_SIZE <- 26
 
 
 patient_means <- arrow::read_parquet(patient_means_path)
@@ -201,7 +201,7 @@ save_plots_pdf(
     width = PAGE_WIDTH, height = HEATMAP_HEIGHT + PCA_HEIGHT
 )
 # every plot of the panel on a page of its own, without its letter; the scatters get the legends they share
-# with panel B in the figure
+# with the DMSO UMAPs (E-G) in the figure
 plots[[2]] <- plots[[2]] + theme(legend.position = "right")
 plots[[3]] <- plots[[3]] + theme(legend.position = "right")
 save_plots_pdf(

@@ -31,8 +31,8 @@ module_dir <- file.path(root_dir, "figures", "assembled_figure_3")
 source_panels_dir <- file.path(module_dir, "data", "source_panels")
 media_dir <- file.path(module_dir, "media")
 figures_dir <- file.path(module_dir, "figures")
-# the pages of each panel's plots, saved by the panel notebooks; deleted once they are in the
-# pages of the individual plots
+# the panels and the pages of their plots, saved by the panel notebooks; deleted once they are
+# in the figure and in the pages of the individual plots
 panels_dir <- file.path(figures_dir, "panels")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -107,79 +107,96 @@ trimmed_aspect <- function(path, page) {
     info$width / info$height
 }
 
-heatmap_path <- file.path(figures_dir, "heatmap_panel.pdf")
-pca_path <- file.path(figures_dir, "pca_panel.pdf")
-baseline_path <- file.path(figures_dir, "baseline_panel.pdf")
-# the UMAP of all cells with single-cell crops (T), from umap_image_frame.ipynb
+heatmap_path <- file.path(panels_dir, "heatmap_panel.pdf")
+pca_path <- file.path(panels_dir, "pca_panel.pdf")
+baseline_path <- file.path(panels_dir, "baseline_panel.pdf")
+# the UMAP of all cells with single-cell crops (V), from umap_image_frame.ipynb
 sc_umap_crops_path <- file.path(figures_dir, "sc_umap_image_frame.pdf")
 # the single-cell PCA with crops, the UMAPs with single-cell crops (2D crops, and 3D crops
 # beside the PCA), from umap_image_frame.ipynb: not in the figure, only on the pages of the
 # individual plots
-sc_pca_crops_path <- file.path(figures_dir, "sc_pca_image_frame.pdf")
+sc_pca_crops_path <- file.path(panels_dir, "sc_pca_image_frame.pdf")
 umap_crops_path <- file.path(figures_dir, "umap_image_frame.pdf")
 umap_crops_3d_path <- file.path(figures_dir, "umap_image_frame_3d.pdf")
-sc_pca_path <- file.path(figures_dir, "sc_pca_panel.pdf")
-umap_path <- file.path(figures_dir, "umap_panel.pdf")
+sc_pca_path <- file.path(panels_dir, "sc_pca_panel.pdf")
+umap_dmso_path <- file.path(panels_dir, "umap_dmso_panel.pdf")
+umap_all_path <- file.path(panels_dir, "umap_all_panel.pdf")
 
-aspect_a <- trimmed_aspect(heatmap_path, page = 1)
-aspect_b <- trimmed_aspect(pca_path, page = 1)
-aspect_c <- trimmed_aspect(baseline_path, page = 1)
-aspect_d <- trimmed_aspect(sc_umap_crops_path, page = 1)
-aspect_d_lower <- trimmed_aspect(sc_pca_path, page = 1)
-aspect_e <- trimmed_aspect(umap_path, page = 1)
+# figures/panels/ is deleted at the end of every run, so the panel notebooks must run first
+figure_panels <- c(
+    baseline_path, umap_dmso_path, heatmap_path, pca_path, sc_pca_path, umap_all_path, sc_umap_crops_path
+)
+missing <- figure_panels[!file.exists(figure_panels)]
+if (length(missing) > 0) {
+    stop("missing ", paste(basename(missing), collapse = ", "), " - run the panel notebooks first.")
+}
 
-# Layout (tags follow position):
-#   A heatmaps (full width)
-#   B PCA | C baseline differences
-#   single cells by tumor type and scree, below B
-#   UMAPs of all cells and of the DMSO cells, and both split by tumor type (full width)
-#   UMAP of all cells with crops (full width)
-# B above the single-cell PCA (left) and C (right) split their rows' width so that both columns
-# fill their cells at the same height: left width / aspect_b + row_gap + left width / aspect_d_lower
-# = right width / aspect_c.
+aspect_baseline <- trimmed_aspect(baseline_path, page = 1)
+aspect_umap_dmso <- trimmed_aspect(umap_dmso_path, page = 1)
+aspect_heatmap <- trimmed_aspect(heatmap_path, page = 1)
+aspect_pca <- trimmed_aspect(pca_path, page = 1)
+aspect_sc_pca <- trimmed_aspect(sc_pca_path, page = 1)
+aspect_umap_all <- trimmed_aspect(umap_all_path, page = 1)
+aspect_crops <- trimmed_aspect(sc_umap_crops_path, page = 1)
+
+# Layout (tags follow position), the analyses of the DMSO samples alone first:
+#   A-D baseline differences | E-G UMAPs of the DMSO cells
+#   H-L heatmaps (full width)
+#   M-P PCA of the consensus profiles, above Q-R single-cell PCA | S-U UMAPs of all cells
+#   V   UMAP of all cells with crops (full width)
+# The columns of a row split its width so that both fill their cells at the same height.
 fig_width <- 20
 row_gap <- 0.4
-left_col_width <- (fig_width / aspect_c - row_gap) / (1 / aspect_b + 1 / aspect_d_lower + 1 / aspect_c)
-right_col_width <- fig_width - left_col_width
-
-# The UMAPs and the crops fill their corners, so their rows are taller by the height of the
-# panel letter.
+col_gap <- 0.3
+dmso_height <- (fig_width - col_gap) / (aspect_baseline + aspect_umap_dmso)
+dmso_widths <- c(aspect_baseline, aspect_umap_dmso) * dmso_height
+# left width / aspect_pca + row_gap + left width / aspect_sc_pca = right width / aspect_umap_all
+left_width <- (
+    ((fig_width - col_gap) / aspect_umap_all - row_gap)
+    / (1 / aspect_pca + 1 / aspect_sc_pca + 1 / aspect_umap_all)
+)
+all_widths <- c(left_width, fig_width - col_gap - left_width)
+pca_heights <- left_width / c(aspect_pca, aspect_sc_pca)
+all_height <- sum(pca_heights) + row_gap
+heatmap_height <- fig_width / aspect_heatmap
+# The crops fill their corners, so their row is taller by the height of the panel letter.
 tag_space <- 0.4
-row_heights <- c(
-    fig_width / aspect_a,
-    left_col_width / aspect_b,
-    left_col_width / aspect_d_lower,
-    fig_width / aspect_e + tag_space,
-    fig_width / aspect_d + tag_space
+crops_height <- fig_width / aspect_crops + tag_space
+
+panel_baseline <- embed_pdf_page_panel(baseline_path, page = 1, target_aspect = dmso_widths[1] / dmso_height)
+panel_umap_dmso <- embed_pdf_page_panel(umap_dmso_path, page = 1, target_aspect = dmso_widths[2] / dmso_height)
+panel_heatmap <- embed_pdf_page_panel(heatmap_path, page = 1, target_aspect = fig_width / heatmap_height)
+panel_pca <- embed_pdf_page_panel(pca_path, page = 1, target_aspect = left_width / pca_heights[1])
+panel_sc_pca <- embed_pdf_page_panel(sc_pca_path, page = 1, target_aspect = left_width / pca_heights[2])
+panel_umap_all <- embed_pdf_page_panel(umap_all_path, page = 1, target_aspect = all_widths[2] / all_height)
+panel_crops <- embed_pdf_page_panel(
+    sc_umap_crops_path, page = 1, target_aspect = fig_width / crops_height, gravity = "south"
 )
 
-panel_a <- embed_pdf_page_panel(heatmap_path, page = 1, target_aspect = fig_width / row_heights[1])
-panel_b <- embed_pdf_page_panel(pca_path, page = 1, target_aspect = left_col_width / row_heights[2])
-panel_c <- embed_pdf_page_panel(
-    baseline_path, page = 1, target_aspect = right_col_width / (row_heights[2] + row_gap + row_heights[3])
-)
-panel_d <- embed_pdf_page_panel(
-    sc_umap_crops_path, page = 1, target_aspect = fig_width / row_heights[5], gravity = "south"
-)
-panel_d_lower <- embed_pdf_page_panel(sc_pca_path, page = 1, target_aspect = left_col_width / row_heights[3])
-panel_e <- embed_pdf_page_panel(
-    umap_path, page = 1, target_aspect = fig_width / row_heights[4], gravity = "south"
-)
-
-fig_height <- sum(row_heights) + 4 * row_gap
+section_heights <- c(dmso_height, heatmap_height, all_height, crops_height)
+fig_height <- sum(section_heights) + 3 * row_gap
 dims <- set_plot_size(fig_width, fig_height)
 
+dmso_row <- wrap_plots(
+    A = panel_baseline, B = panel_umap_dmso,
+    design = "A#B", widths = c(dmso_widths[1], col_gap, dmso_widths[2])
+)
+all_row <- wrap_plots(
+    A = panel_pca, B = panel_sc_pca, C = panel_umap_all,
+    design = "A#C\n##C\nB#C", widths = c(all_widths[1], col_gap, all_widths[2]),
+    heights = c(pca_heights[1], row_gap, pca_heights[2])
+)
 assembled_figure <- (
     wrap_plots(
-        A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_d_lower, F = panel_e,
-        design = "AA\n##\nBC\n#C\nEC\n##\nFF\n##\nDD",
-        widths = c(left_col_width, right_col_width),
+        A = dmso_row, B = panel_heatmap, C = all_row, D = panel_crops,
+        design = "A\n#\nB\n#\nC\n#\nD",
         heights = c(
-            row_heights[1], row_gap, row_heights[2], row_gap, row_heights[3], row_gap,
-            row_heights[4], row_gap, row_heights[5]
+            section_heights[1], row_gap, section_heights[2], row_gap, section_heights[3], row_gap,
+            section_heights[4]
         )
     )
-    + plot_annotation(tag_levels = list(c("", "", "", "T", "", "")))
+    # only the crops are lettered here: the other panels carry the letters of their plots
+    + plot_annotation(tag_levels = list(c(rep("", 6), "V")))
     & theme(plot.margin = margin(2, 2, 2, 2), plot.tag = element_text(face = "bold", size = 18))
 )
 
@@ -188,9 +205,14 @@ save_ggplot(
     file.path(figures_dir, "assembled_figure_3.png"),
     width = dims$width, height = dims$height, dpi = 300, limitsize = FALSE
 )
+# the same figure as a PDF; the panels are embedded as the images they were read as (600 dpi)
+ggsave(
+    file.path(figures_dir, "assembled_figure_3.pdf"), assembled_figure,
+    width = dims$width, height = dims$height, limitsize = FALSE
+)
 
-# Every plot on a page of its own, in the order of its panel identifier (A-T): the pages
-# saved by each panel notebook, and the UMAP with crops (T) from its PDF; then the
+# Every plot on a page of its own, in the order of its panel identifier (A-V): the pages
+# saved by each panel notebook, and the UMAP with crops (V) from its PDF; then the
 # single-cell PCA with crops, the UMAPs with 2D crops and the UMAP and PCA with 3D crops
 crops_page <- file.path(tempdir(), "sc_umap_image_frame_page_1.pdf")
 status <- system2("pdfseparate", c("-f", 1, "-l", 1, sc_umap_crops_path, crops_page))
@@ -199,8 +221,8 @@ individual_pages <- c(
     file.path(
         panels_dir,
         c(
-            "heatmap_panel_plots.pdf", "pca_panel_plots.pdf", "sc_pca_panel_plots.pdf",
-            "baseline_panel_plots.pdf", "umap_panel_plots.pdf"
+            "baseline_panel_plots.pdf", "umap_dmso_panel_plots.pdf", "heatmap_panel_plots.pdf",
+            "pca_panel_plots.pdf", "sc_pca_panel_plots.pdf", "umap_all_panel_plots.pdf"
         )
     ),
     crops_page,
@@ -214,21 +236,11 @@ if (file.exists(umap_crops_3d_path)) {
     message("No ", basename(umap_crops_3d_path), ": the pages of the 3D crops are left out.")
 }
 individual_plots_path <- file.path(figures_dir, "assembled_figure_3_individual_plots.pdf")
-panel_pages <- individual_pages[startsWith(individual_pages, panels_dir)]
-if (!any(file.exists(panel_pages)) && file.exists(individual_plots_path)) {
-    # a rerun of this notebook alone: the panel pages were merged and deleted by the last
-    # run, and no panel notebook has run since, so the pages of the individual plots are current
-    message(
-        "No panel pages in figures/panels/: ", basename(individual_plots_path),
-        " is kept as it is. Run the panel notebooks first to rebuild it."
-    )
-} else {
-    missing <- individual_pages[!file.exists(individual_pages)]
-    if (length(missing) > 0) {
-        stop("missing ", paste(basename(missing), collapse = ", "), " - run the panel notebooks first.")
-    }
-    status <- system2("pdfunite", c(individual_pages, individual_plots_path))
-    if (status != 0) stop("pdfunite failed with status ", status)
-    # the pages of each panel are now in the pages of the individual plots
-    unlink(panels_dir, recursive = TRUE)
+missing <- individual_pages[!file.exists(individual_pages)]
+if (length(missing) > 0) {
+    stop("missing ", paste(basename(missing), collapse = ", "), " - run the panel notebooks first.")
 }
+status <- system2("pdfunite", c(individual_pages, individual_plots_path))
+if (status != 0) stop("pdfunite failed with status ", status)
+# the panels are now in the figure and their plots in the pages of the individual plots
+unlink(panels_dir, recursive = TRUE)

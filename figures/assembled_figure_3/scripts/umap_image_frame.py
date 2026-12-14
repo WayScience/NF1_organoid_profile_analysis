@@ -56,7 +56,9 @@ SAVE_DPI = (
 # raw channel z-stacks only once, then reloaded from this directory thereafter.
 figures_dir = root_dir / "figures" / "assembled_figure_3" / "figures"
 image_cache_dir = root_dir / "figures" / "assembled_figure_3" / "data" / "image_cache"
-figures_dir.mkdir(parents=True, exist_ok=True)
+# read by assembled_figure_3.ipynb, which deletes it once its pages are in the figure
+panels_dir = figures_dir / "panels"
+panels_dir.mkdir(parents=True, exist_ok=True)
 image_cache_dir.mkdir(parents=True, exist_ok=True)
 
 # All image-frame figures are written as pages of this one multi-page PDF.
@@ -64,7 +66,7 @@ umap_image_frame_pdf_path = figures_dir / "umap_image_frame.pdf"
 # The Figure 3 panel (single-z-slice crops) is written separately, and the same cells
 # drawn as 3D isometric volume renders to their own PDF, for comparison only: the z-step
 # (10x the xy pixel size) makes tilted views smeared, so they are not used in the figure.
-sc_pca_image_frame_pdf_path = figures_dir / "sc_pca_image_frame.pdf"
+sc_pca_image_frame_pdf_path = panels_dir / "sc_pca_image_frame.pdf"
 sc_umap_image_frame_pdf_path = figures_dir / "sc_umap_image_frame.pdf"
 umap_image_frame_3d_pdf_path = figures_dir / "umap_image_frame_3d.pdf"
 # Single-cell PCA scores and variance explained, from calculate_pca_and_baseline
@@ -994,7 +996,7 @@ pdf.close()
 #
 # **Each crop.** The single-cell crop style of Figure 4: one z-slice through the centre of the cell's nucleus (`load_cell_slice`), in a `SLICE_PX` square centred on the cell's bounding box in that slice, at the images' own pixel size, so all crops share one scale (zero-padded outside the image). The deconvolved images are used; patients without them (`SLICE_STAGES`) fall back to the raw z-stacks. Contrast is set per crop and channel (`BLACK_PCT` percentile of the crop's non-zero pixels to the `WHITE_PCT` percentile inside the cell), so brightness cannot be compared between crops. The four stains are blended additively (`SLICE_RGB`), pixels outside the cell are dimmed to `OUTSIDE_DIM`, and the cell is outlined in white, 1 px, on the inner mask boundary. Treatment, dose and patient are written top left and a `SLICE_BAR_UM` scale bar bottom right. Figure 4's cell quality filters are not applied: the cells are picked by the rule above. Crops are cached like the 2D composites.
 #
-# **The UMAP panel.** The same slice crops around the UMAP (`sc_umap_image_frame.pdf`, Figure 3 panel R), with the cells picked by the same rule over the UMAP plane instead of the PC1 / PC2 plane.
+# **The UMAP panel.** The same slice crops around the UMAP (`sc_umap_image_frame.pdf`, Figure 3 panel V), with the cells picked by the same rule over the UMAP plane instead of the PC1 / PC2 plane.
 #
 # **3D comparison.** The PCA panel's cells are also drawn as 3D isometric volume renders (`render_volume`) to `umap_image_frame_3d.pdf` (page 1: around the UMAP, page 2: around the PCA), to show why the figure does not use tilted views: the z-step is 10x the xy pixel size, so any tilted view mostly shows interpolated, axially blurred signal and the cells look smeared.
 #

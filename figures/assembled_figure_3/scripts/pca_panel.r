@@ -31,10 +31,10 @@ module_dir <- file.path(root_dir, "figures", "assembled_figure_3")
 scores_path <- file.path(module_dir, "results", "pca_scores.parquet")
 drivers_path <- file.path(module_dir, "results", "pca_drivers.parquet")
 figures_dir <- file.path(module_dir, "figures")
-pca_panel_path <- file.path(figures_dir, "pca_panel.pdf")
-# the panel's plots, one per page: read by assembled_figure_3.ipynb, which deletes them once
-# they are in the pages of the individual plots
+# the panel, and its plots one per page: read by assembled_figure_3.ipynb, which deletes them
+# once they are in the figure and in the pages of the individual plots
 panels_dir <- file.path(figures_dir, "panels")
+pca_panel_path <- file.path(panels_dir, "pca_panel.pdf")
 individual_plots_path <- file.path(panels_dir, "pca_panel_plots.pdf")
 dir.create(panels_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -46,10 +46,10 @@ BASE_SIZE <- 14
 RASTER_DPI <- 600
 PAGE_WIDTH <- 15
 PAGE_HEIGHT <- 12
-# Panel identifiers of this panel's plots, and their size on this page: 26 pt prints as 18 pt
-# once the panel is scaled to its place in Figure 3 (page width 15 in, figure width 10.4 in).
-TAGS <- LETTERS[4:7]
-TAG_SIZE <- 26
+# Panel identifiers of this panel's plots, and their size on this page: 30 pt prints as 18 pt
+# once the panel is scaled to its place in Figure 3 (page width 15 in, figure width 8.9 in).
+TAGS <- LETTERS[13:16]
+TAG_SIZE <- 30
 # opacity of the points: some transparency, so overlapping profiles stay visible
 POINT_ALPHA <- 0.6
 
