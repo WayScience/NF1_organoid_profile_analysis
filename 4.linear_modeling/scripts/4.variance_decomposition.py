@@ -385,7 +385,7 @@ for lm_name, lm_dict in lm_results_dict.items():
         .loc[plot_ids]
     )
     fig, (ax, ax_terms) = plt.subplots(
-        1, 2, figsize=(22, 0.45 * TOP_N_PLOT + 2), sharey=True
+        1, 2, figsize=(28, 0.45 * TOP_N_PLOT + 2), sharey=True
     )
     partition.plot(
         kind="barh", stacked=True, ax=ax, width=0.8, color=["tab:blue", "lightgrey"]
@@ -396,11 +396,10 @@ for lm_name, lm_dict in lm_results_dict.items():
     ax.set_title("Explained vs residual variance", fontsize=12)
     for term in term_shares.columns:
         ax_terms.scatter(term_shares[term], range(len(plot_ids)), s=60, label=term)
-    ax_terms.set_xlabel("type II share (% of total variance)")
+    ax_terms.set_xlabel("type II share (%)")
     ax_terms.legend(loc="center left", bbox_to_anchor=(1, 0.5), title="Term")
     ax_terms.set_title(
-        "Marginal (type II) share of each term\n"
-        "non-additive: shares do not sum to the explained variance",
+        "Marginal (type II) share of each term\nnon-additive: do not sum to explained",
         fontsize=12,
     )
     ax.invert_yaxis()  # shared with ax_terms: best-explained model on top
