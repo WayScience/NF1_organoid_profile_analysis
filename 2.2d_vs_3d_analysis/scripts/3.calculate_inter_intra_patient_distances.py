@@ -24,7 +24,7 @@ root_dir, in_notebook = init_notebook()
 
 # ## Load Data / Set Paths
 
-# In[ ]:
+# In[2]:
 
 
 path_2d_organoid = pathlib.Path(
@@ -130,7 +130,7 @@ def load_and_harmonize(path: pathlib.Path) -> pd.DataFrame:
 
 # ## Define the functions
 
-# In[3]:
+# In[4]:
 
 
 def calculate_intra_patient_distance_metrics(

@@ -134,7 +134,6 @@ _patient_order = [
     "NF0037_T1",
     "NF0040_T1",
     "NF0055_T1",
-    "SARCO219_T2",
     "SARCO361_T1",
 ]
 _tab20_patients = [
