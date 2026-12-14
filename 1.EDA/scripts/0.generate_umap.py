@@ -11,7 +11,7 @@
 #
 # The notebook saves results (`UMAP1` coordinate, `UMAP2` coordinate, plus the original metadata columns) as parquet files under `1.EDA/results/umap/`.
 
-# In[1]:
+# In[ ]:
 
 
 import pathlib
@@ -22,7 +22,6 @@ from notebook_init_utils import init_notebook
 from pycytominer.cyto_utils import infer_cp_features
 
 root_dir, in_notebook = init_notebook()
-
 
 # In[2]:
 
@@ -101,8 +100,7 @@ pooled_profile_paths = {
 # Create output directory
 pathlib.Path(f"{root_dir}/1.EDA/results/umap").mkdir(parents=True, exist_ok=True)
 
-
-# In[3]:
+# In[ ]:
 
 
 for projection_key in pooled_profile_paths:
@@ -152,7 +150,6 @@ for projection_key in pooled_profile_paths:
 
         # Save the UMAP results
         umap_results_df.to_parquet(profile_paths["output"], index=False)
-
 
 # ## Individual umaps
 
@@ -242,8 +239,7 @@ patient_specific_output_paths = {
     },
 }
 
-
-# In[6]:
+# In[ ]:
 
 
 patient_specific_results = {

@@ -72,7 +72,6 @@ if in_notebook:
 else:
     import tqdm
 
-
 # ## Parameters
 
 # In[2]:
@@ -80,7 +79,6 @@ else:
 
 correlation_dir = pathlib.Path(f"{root_dir}/1.EDA/results/correlation/").resolve()
 correlation_dir.mkdir(parents=True, exist_ok=True)
-
 
 # ## Shared preprocessing
 
