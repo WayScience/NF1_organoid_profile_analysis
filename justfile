@@ -36,7 +36,7 @@ linear-modeling:
 differential-analysis:
     bash 5.differential_analysis/run_all_differential_analyses.sh
 
-# module 6: technical platemap analysis
+# module 6: technical platemap analysis and well effects
 platemap-analysis:
     bash 6.technical_platemap_analysis/run_all_technical_analyses.sh
 
@@ -70,5 +70,5 @@ all-clean:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_clean_$(date +%Y%m%d_%H%M%S).log"
-    { just setup; just clean true; just download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-predictionw drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
+    { just setup; just clean true; just download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
 
