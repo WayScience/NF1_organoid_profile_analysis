@@ -5,7 +5,6 @@
 
 
 import pathlib
-import tempfile
 import warnings
 
 import numpy as np
@@ -104,22 +103,6 @@ TECHNICAL_TERMS = CORE_TERMS + [
     "cell_z_depth",
 ]
 
-# patient -> tumor type, matching utils/r_plot_themes.r's tumor_type_lookup
-TUMOR_TYPE_DICT = {
-    "NF0014_T1": "cNF",
-    "NF0014_T2": "pNF",
-    "NF0016_T1": "pNF",
-    "NF0018_T6": "cNF",
-    "NF0021_T1": "cNF",
-    "NF0030_T1": "Other",
-    "NF0035_T1": "cNF",
-    "NF0037_T1": "cNF",
-    "NF0040_T1": "Other",
-    "NF0055_T1": "pNF",
-    "SARCO219_T2": "MPNST",
-    "SARCO361_T1": "MPNST",
-}
-
 
 def load_technical_hits(path):
     """Technical-model results with the same column names / term labels as the original model."""
@@ -137,7 +120,6 @@ def load_technical_hits(path):
 def slim_hits(hits):
     """Only the columns the plots need, plus tumor_type (cNF / pNF / MPNST / Other) looked up by patient id."""
     out = hits[["term", "patient", "treatment", "feature", "hit"]].copy()
-    out["tumor_type"] = out["patient"].map(TUMOR_TYPE_DICT)
     return out
 
 
@@ -237,23 +219,7 @@ def scope_frames(hits, keys):
         yield from hits.groupby(keys, sort=True, observed=True)
 
 
-def publish_tables(tables):
-    """Publish {path: table} as one set: stage every table, remove the whole old set, then move the new one in.
-
-    The old set is gone before the first new table appears, so an interrupted run leaves either the
-    complete old set or an incomplete one (recomputed on the next run), never a mix of two runs.
-    """
-    with tempfile.TemporaryDirectory(dir=results_path, prefix=".staging_") as staging:
-        staged = {path: pathlib.Path(staging, path.name) for path in tables}
-        for path, table in tables.items():
-            table.to_parquet(staged[path], index=False)
-        for path in tables:
-            path.unlink(missing_ok=True)
-        for path in tables:
-            staged[path].replace(path)
-
-
-# the tables are computed once, as a set; delete any of the parquets to recompute all three
+# the tables are computed once; delete a parquet to recompute them
 if all(p.exists() for p in (venn_parquet, upset_parquet, set_size_parquet)):
     print("variate hit tables already present; nothing to recompute")
 else:
@@ -279,13 +245,9 @@ else:
                 if not combos.empty:
                     upset_tables.append(combos.assign(**ids))
 
-    publish_tables(
-        {
-            venn_parquet: pd.concat(venn_tables, ignore_index=True),
-            upset_parquet: pd.concat(upset_tables, ignore_index=True),
-            set_size_parquet: pd.concat(size_tables, ignore_index=True),
-        }
-    )
+    pd.concat(venn_tables, ignore_index=True).to_parquet(venn_parquet, index=False)
+    pd.concat(upset_tables, ignore_index=True).to_parquet(upset_parquet, index=False)
+    pd.concat(size_tables, ignore_index=True).to_parquet(set_size_parquet, index=False)
 
 venn_all = pd.read_parquet(venn_parquet)
 upset_all = pd.read_parquet(upset_parquet)

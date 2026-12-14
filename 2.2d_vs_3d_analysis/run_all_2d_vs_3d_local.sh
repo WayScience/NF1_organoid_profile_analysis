@@ -2,20 +2,20 @@
 
 # set -euo pipefail
 
-git_root=$(git rev-parse --show-toplevel)
-if [ -z "$git_root" ]; then
-    echo "Error: Could not find the git root directory."
-    exit 1
-fi
+# git_root=$(git rev-parse --show-toplevel)
+# if [ -z "$git_root" ]; then
+#     echo "Error: Could not find the git root directory."
+#     exit 1
+# fi
 
-uv run jupyter nbconvert --to=script --FilesWriter.build_directory="$git_root"/2.2d_vs_3d_analysis/scripts/ "$git_root"/2.2d_vs_3d_analysis/notebooks/*.ipynb
+# uv run jupyter nbconvert --to=script --FilesWriter.build_directory="$git_root"/2.2d_vs_3d_analysis/scripts/ "$git_root"/2.2d_vs_3d_analysis/notebooks/*.ipynb
 
-{
-    conda deactivate 2>/dev/null &&
-    deactivate 2>/dev/null
-} || {
-    echo "Note: no active conda/venv environment to deactivate" >&2
-}
+# {
+#     conda deactivate 2>/dev/null &&
+#     deactivate 2>/dev/null
+# } || {
+#     echo "Note: no active conda/venv environment to deactivate" >&2
+# }
 
 # uv run python "$git_root"/2.2d_vs_3d_analysis/scripts/1.generate_patient_correlation.py
 # uvr run "$git_root"/2.2d_vs_3d_analysis/scripts/2.plot_patient_correlation_heatmaps.r

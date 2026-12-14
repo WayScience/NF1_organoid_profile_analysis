@@ -1688,3 +1688,6 @@ plt.show()
 
 
 fig.savefig(f"{output_figure_file_path}", facecolor="white", dpi=600)
+fig.savefig(
+    f"{output_figure_file_path.with_suffix('.pdf')}", facecolor="white", dpi=600
+)
