@@ -5,7 +5,7 @@
 #
 # **What it does.** Every (patient, treatment, feature) model is assigned to the variate groups it is a
 # member of: `treatment` (T) and, by default, every technical covariate of the model: `cell_count` (N),
-# `organoid_count` (O), `cell_per_organoid_count` (C),
+# `organoid_count` (O), `cell_per_organoid_count` (C), `manhattan_distance_from_center` (M),
 # `cell_x_position` (X), `cell_y_position` (Y), `cell_z_position` (Z) and `cell_z_depth` (D). A feature is a member of a group when it is a hit for that model term
 # (`pvalue_fdr < FDR` and effect `> EFFECT_MIN`). Each (patient, treatment, feature) therefore falls into
 # exactly one intersection class (e.g. T, T+O, O+C); features in no group are dropped.
@@ -36,7 +36,11 @@
 
 
 import argparse
+import gc
+import hashlib
+import json
 import pathlib
+import shutil
 import warnings
 
 import numpy as np
@@ -57,6 +61,7 @@ GROUP_SHORT = {
     "organoid_count": "O",
     "cell_per_organoid_count": "C",
     "cell_count": "N",
+    "manhattan_distance_from_center": "M",
     "cell_x_position": "X",
     "cell_y_position": "Y",
     "cell_z_position": "Z",
@@ -108,6 +113,12 @@ lm_path = pathlib.Path(
 profile_dir = pathlib.Path(
     root_dir, "data/profiles_3D/all_patients/0.normalized_profiles"
 )
+manhattan_df = pd.read_parquet(
+    pathlib.Path(
+        root_dir,
+        "4.linear_modeling/results/well_manhattan_distance/well_manhattan_distance.parquet",
+    )
+)
 results_path = pathlib.Path(
     root_dir, f"4.linear_modeling/results/variate_class_plots/{tag}"
 )
@@ -131,7 +142,6 @@ def covariate_sds(profile):
         "Metadata_Experiment_Dose",
         "Metadata_Experiment_Unit",
         "Metadata_Experiment_Well",
-        "Metadata_Experiment_WellFOV",
     ]
     loc_cols = [
         f"Metadata_Location_{obj}_{c}"
@@ -142,21 +152,19 @@ def covariate_sds(profile):
             profile_dir / "sc_norm_norm_profile.parquet",
             columns=keys + loc_cols + ["Metadata_Object_WellSingleCellCount"],
         )
-        # the organoid count is per well FOV, so merge on the FOV as well: on
-        # patient + well alone every cell is duplicated once per FOV
-        fov_keys = [
-            "Metadata_Biology_PatientTumor",
-            "Metadata_Experiment_Well",
-            "Metadata_Experiment_WellFOV",
-        ]
         org = pd.read_parquet(
             profile_dir / "organoid_norm_norm_profile.parquet",
-            columns=fov_keys + ["Metadata_WellOrganoidCount"],
+            columns=[
+                "Metadata_Biology_PatientTumor",
+                "Metadata_Experiment_Well",
+                "Metadata_WellOrganoidCount",
+            ],
         ).drop_duplicates()
-        assert not org.duplicated(fov_keys).any()
-        n_rows = len(raw)
-        raw = raw.merge(org, on=fov_keys, how="left")
-        assert len(raw) == n_rows, "count merge duplicated rows"
+        raw = raw.merge(
+            org,
+            on=["Metadata_Biology_PatientTumor", "Metadata_Experiment_Well"],
+            how="left",
+        )
         raw = raw.dropna(subset=["Metadata_WellOrganoidCount"])
         raw["cell_count"] = raw["Metadata_Object_WellSingleCellCount"]
     else:
@@ -167,6 +175,7 @@ def covariate_sds(profile):
             + ["Metadata_WellOrganoidCount", "Metadata_Object_OrganoidSingleCellCount"],
         )
         raw["cell_count"] = raw["Metadata_Object_OrganoidSingleCellCount"]
+    raw = raw.merge(manhattan_df, on="Metadata_Experiment_Well", how="left")
     raw = raw.loc[raw["Metadata_Biology_PatientTumor"] != "NF0037_T1_CQ1"].copy()
     # a few rows (e.g. NF0018_T6) are missing the experimental metadata
     # (treatment, dose, tumor type) from an incomplete metadata join;
@@ -299,6 +308,10 @@ membership["class"].value_counts().reindex(classes).fillna(0).astype(int).to_fra
 # For one treatment and one class, every feature is assigned to the exact set of patients in which it has that
 # class. Patient membership is packed into a bitmask per feature and combinations are counted with
 # `np.unique`.
+#
+# The per-panel tables and the combined tables are cached. `upset_cache_fingerprint.parquet` identifies the model
+# fits, covariate SDs and arguments they were made from; when it does not match the current run, both cache levels
+# are deleted and rebuilt.
 
 # In[ ]:
 
@@ -332,6 +345,44 @@ STATUS_COLS = ["class", "treatment", "status", "reason"]
 
 summary_dir = results_path / "upset_intermediate" / "summary"
 status_dir = results_path / "upset_intermediate" / "status"
+concated_summary_path = results_path / "upset_top_combinations.parquet"
+concated_status_path = results_path / "upset_panel_status.parquet"
+fingerprint_path = results_path / "upset_cache_fingerprint.parquet"
+
+
+def upset_fingerprint():
+    """Hash of everything the UpSet tables depend on: model fits, covariate SDs and arguments."""
+    with lm_path.open("rb") as f:
+        lm_digest = hashlib.file_digest(f, "sha256").hexdigest()
+    inputs = {
+        "lm": lm_digest,
+        "sds": hashlib.sha256(sds.to_csv(index=False).encode()).hexdigest(),
+        "profile": args.profile,
+        "groups": args.groups,
+        "fdr_max": args.fdr_max,
+        "effect_min": args.effect_min,
+        "top_n": args.top_n,
+        "min_subset_size": args.min_subset_size,
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+# reuse the cached panels and combined tables only when they were made from the same inputs
+fingerprint = upset_fingerprint()
+if (
+    not fingerprint_path.exists()
+    or pd.read_parquet(fingerprint_path)["fingerprint"].item() != fingerprint
+):
+    print("UpSet cache missing or made from other inputs; rebuilding it")
+    fingerprint_path.unlink(missing_ok=True)
+    concated_summary_path.unlink(missing_ok=True)
+    concated_status_path.unlink(missing_ok=True)
+    if summary_dir.parent.exists():
+        shutil.rmtree(summary_dir.parent)
+    # written once the old caches are gone, so an interrupted build can resume
+    pd.DataFrame({"fingerprint": [fingerprint]}).to_parquet(
+        fingerprint_path, index=False
+    )
 
 combos_all = None
 
@@ -403,6 +454,9 @@ for cls in tqdm.tqdm(classes):
             status_file, index=False
         )
 
+        del shown, summary_rows
+        gc.collect()
+
 
 # In[ ]:
 
@@ -413,9 +467,6 @@ def concat_dir(directory, columns):
     dfs = [d for d in dfs if not d.empty]
     return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame(columns=columns)
 
-
-concated_summary_path = results_path / "upset_top_combinations.parquet"
-concated_status_path = results_path / "upset_panel_status.parquet"
 
 if concated_summary_path.exists() and concated_status_path.exists():
     upset_summary = pd.read_parquet(concated_summary_path)
@@ -470,21 +521,28 @@ def scaled_log_matrix(matrix, name):
     return mat
 
 
+def leaf_order(values):
+    """Ward dendrogram order of the rows of `values`; the existing order when there are fewer than two."""
+    if len(values) < 2:
+        return range(len(values))
+    return leaves_list(linkage(values, method="ward"))
+
+
 def cluster_orders(matrix, name):
     """Ward / Euclidean dendrogram order of the rows (patient|treatment) and columns (classes) of the
-    column min-max scaled log1p matrix, as used for the clustermap drawn in the plot notebook."""
+    column min-max scaled log1p matrix, as used for the clustermap drawn in the plot notebook. A matrix
+    that is empty or has only constant columns has nothing to cluster and keeps its existing order."""
     mat = scaled_log_matrix(matrix, name)
+    if mat.empty:
+        return (
+            pd.DataFrame({"row_order": [f"{p}|{t}" for p, t in matrix.index]}),
+            pd.DataFrame({"column_order": list(matrix.columns)}),
+        )
     scaled = ((mat - mat.min()) / (mat.max() - mat.min())).to_numpy()
     keys = [f"{p}|{t}" for p, t in mat.index]
-    row_order = pd.DataFrame(
-        {"row_order": [keys[i] for i in leaves_list(linkage(scaled, method="ward"))]}
-    )
+    row_order = pd.DataFrame({"row_order": [keys[i] for i in leaf_order(scaled)]})
     col_order = pd.DataFrame(
-        {
-            "column_order": [
-                mat.columns[i] for i in leaves_list(linkage(scaled.T, method="ward"))
-            ]
-        }
+        {"column_order": [mat.columns[i] for i in leaf_order(scaled.T)]}
     )
     return row_order, col_order
 
@@ -537,6 +595,13 @@ def parse_feature(name):
 
 PARTS = ["compartment", "channel", "feature_type", "measurement"]
 treatment_only = membership.loc[membership["class"] == "T"].copy()
+# remove the previous run's Task C / D tables first: 8 plots whatever is there, so a run
+# without treatment-only hits must not leave them behind
+for old_table in (
+    *results_path.glob("treatment_only_*.parquet"),
+    *results_path.glob("top_shared_features_*.parquet"),
+):
+    old_table.unlink()
 if treatment_only.empty:
     print("no treatment-only (class T) memberships; is 'treatment' in --groups?")
 else:

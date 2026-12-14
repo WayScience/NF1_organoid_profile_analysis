@@ -16,6 +16,24 @@ This repo contains analysis code of profiles generated in multiple image-based p
 ## Computational environment
 Notebooks in this repo are split between Python and R, each managed by a separate environment.
 
+### System prerequisite: Poppler
+Figure generation requires [Poppler](https://poppler.freedesktop.org/), which `uv_setup.sh` does not install.
+Install it before generating any figures. The R plotting code calls two of its command-line utilities, which must be on your `PATH`:
+
+- `pdftoppm`: renders PDF pages as images for the assembled figures (e.g. `figures/assembled_figure_2`)
+- `pdfunite`: combines single-page PDFs into multi-page figures (`save_plots_pdf()` in `utils/r_plot_funcs.r`)
+
+```bash
+sudo apt install poppler-utils  # Debian/Ubuntu
+brew install poppler            # macOS
+```
+
+Check that both are available:
+
+```bash
+command -v pdftoppm pdfunite
+```
+
 ### Python (uv) and R (uvr) setup
 Python notebooks use a `uv`-managed virtual environment defined in `pyproject.toml`/`uv.lock`.
 
@@ -49,6 +67,7 @@ The R notebooks in `1.EDA` and `2.2d_vs_3d_analysis` were run with the mamba env
 
 ## Running the analysis repo
 Ensure that the data are acquired prior.
+Ensure that Poppler is installed (see [System prerequisite: Poppler](#system-prerequisite-poppler)); figure generation fails without it.
 The data zip once downloaded will be extracted and placed in the `data/` directory.
 data file: `data/shippable_dir.zip` should be present.
 

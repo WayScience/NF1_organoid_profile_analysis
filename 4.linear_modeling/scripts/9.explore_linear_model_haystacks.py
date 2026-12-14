@@ -44,6 +44,7 @@
 
 
 import pathlib
+import re
 import warnings
 
 import numpy as np
@@ -94,6 +95,7 @@ tumor_type_dict = {
     "NF0037_T1": "cNF",
     "NF0040_T1": "Other",
     "NF0055_T1": "pNF",
+    "SARCO219_T2": "MPNST",
     "SARCO361_T1": "MPNST",
 }
 
@@ -163,13 +165,40 @@ def load_results(file_name):
     return df
 
 
+# concentration units in nM
+DOSE_UNITS_NM = {"pM": 1e-3, "nM": 1, "uM": 1e3, "µM": 1e3, "mM": 1e6}
+
+
+def dose_value(label):
+    """Concentration in nM of a dose label such as "10nM" or "1uM"."""
+    match = re.fullmatch(r"([0-9.]+)\s*([a-zµ]M)", str(label))
+    if match is None or match[2] not in DOSE_UNITS_NM:
+        raise ValueError(f"cannot parse dose label {label!r}")
+    return float(match[1]) * DOSE_UNITS_NM[match[2]]
+
+
+def dose_endpoints(doses):
+    """Lowest and highest concentration among one drug's dose labels."""
+    ordered = sorted(doses, key=dose_value)
+    return ordered[0], ordered[-1]
+
+
+# terms that measure object number (the remaining covariates are positions / distances)
+COUNT_TERMS = ["cell_count", "organoid_count", "cell_per_organoid_count"]
+
+
 def add_covariate_dominance(df):
     """Flag treatment rows where treatment explains more variance than any covariate term."""
     wide = df.pivot(index=model_keys, columns="term", values="term_pct_of_total_var")
     covariate_terms = [t for t in wide.columns if t != "treatment"]
-    covariate_max = wide[covariate_terms].max(axis=1).rename("covariate_max_pct")
+    term_max = pd.DataFrame(
+        {
+            "covariate_max_pct": wide[covariate_terms].max(axis=1),
+            "count_max_pct": wide[COUNT_TERMS].max(axis=1),
+        }
+    )
     trt = df.loc[df["term"] == "treatment"].merge(
-        covariate_max.reset_index(), on=model_keys, how="left"
+        term_max.reset_index(), on=model_keys, how="left"
     )
     trt["covariate_safe"] = trt["term_pct_of_total_var"] > trt["covariate_max_pct"]
     return trt, wide
@@ -466,11 +495,11 @@ for p in profiles:
         index=["patient", "drug", "feature"], columns="dose", values="coefficient"
     )
     for drug, sub in wide.groupby(level="drug"):
-        sub = sub.dropna(axis=1, how="all").dropna()
-        doses = list(sub.columns)
-        if len(doses) < 2:
+        sub = sub.dropna(axis=1, how="all")
+        if sub.shape[1] < 2:
             continue
-        lo, hi = doses[0], doses[-1]
+        lo, hi = dose_endpoints(sub.columns)
+        sub = sub.dropna(subset=[lo, hi])
         rho = spearmanr(sub[lo], sub[hi])[0]
         agree = (np.sign(sub[lo]) == np.sign(sub[hi])).mean()
         dose_pairs.append(
@@ -499,14 +528,15 @@ multi = d.groupby("drug")["dose"].nunique()
 multi = list(multi[multi > 1].index)
 dose_scatter_rows = []
 for drug in multi:
-    sub = (
-        d.loc[d["drug"] == drug]
-        .pivot_table(index=["patient", "feature"], columns="dose", values="coefficient")
-        .dropna()
+    sub = d.loc[d["drug"] == drug].pivot_table(
+        index=["patient", "feature"], columns="dose", values="coefficient"
     )
-    a, b = sub.columns[0], sub.columns[-1]
+    if sub.shape[1] < 2:
+        continue
+    a, b = dose_endpoints(sub.columns)
     dose_scatter_rows.append(
         sub[[a, b]]
+        .dropna()
         .rename(columns={a: "coef_low", b: "coef_high"})
         .reset_index()
         .assign(drug=drug, dose_low=a, dose_high=b)
@@ -542,14 +572,9 @@ for p in profiles:
             index=["patient", "feature"], columns="dose", values="coefficient"
         )
         hits = d.loc[(d["drug"] == drug) & d["hit"]].set_index(["patient", "feature"])
-        # dose ordering by numeric value inside the label (1uM < 10uM)
-        cols = sorted(
-            sub.columns,
-            key=lambda s: float("".join(c for c in s if c.isdigit() or c == ".") or 0),
-        )
-        if len(cols) < 2:
+        if sub.shape[1] < 2:
             continue
-        lo, hi = cols[0], cols[-1]
+        lo, hi = dose_endpoints(sub.columns)
         lo_hit_idx = hits.loc[hits["dose"] == lo].index.unique()
         s = sub.reindex(lo_hit_idx).dropna(subset=[lo, hi])
         grow_rows.append(
@@ -895,7 +920,7 @@ agg_concordance
 
 # ## 13. Which technical covariates matter?
 #
-# *The models include object position / depth covariates on
+# *The models include well position / distance-from-center / depth covariates on
 # top of the cell and organoid counts. Which covariate terms explain variance and
 # reach significance?*
 
@@ -1117,11 +1142,19 @@ for p in main_profiles:
         )
         .fillna(0)
     )
+    # a constant signature has no correlation with anything: it gets no module (<NA>)
+    modules = pd.Series(pd.NA, index=m.index, dtype="Int64")
+    m = m.loc[np.isfinite(m).all(axis=1) & (m.nunique(axis=1) > 1)]
     corr = m.T.corr()
-    link = linkage(m.values, method="average", metric="correlation")
-    clusters = fcluster(link, t=0.5, criterion="distance")
+    if len(m) > 1:
+        link = linkage(m.values, method="average", metric="correlation")
+        modules[m.index] = fcluster(link, t=0.5, criterion="distance")
+    elif len(m) == 1:
+        modules[m.index] = 1
     module_tables.append(
-        pd.DataFrame({"profile": p, "feature": m.index, "module": clusters})
+        pd.DataFrame(
+            {"profile": p, "feature": modules.index, "module": modules.to_numpy()}
+        )
     )
     module_corr_frames.append(
         corr.rename_axis("feature_a")
@@ -1405,9 +1438,12 @@ summary.T
 #
 # Whether a count change is a nuisance or a phenotype is undecided, so both
 # views are shown. **Adjusted view**: hits where treatment beats every covariate
-# term (`covariate_safe`). **Count-linked view**: hits where a covariate term
-# explains as much or more variance. A treatment that kills organoids will
+# term (`covariate_safe`). **Count-linked view**: hits where a count term
+# (`cell_count`, `organoid_count`, `cell_per_organoid_count`) explains as much or
+# more variance than treatment. A treatment that kills organoids will
 # show up in the second group and may be biologically the most interesting.
+# Hits beaten only by a position / distance term are in neither group, and hits
+# whose variance shares cannot be compared are in `hits_count_comparison_unavailable`.
 # (The effect of treatment *on* the counts is not in the saved results; that
 # needs a separate model of well-level counts.)
 
@@ -1418,10 +1454,16 @@ count_view = []
 for p in main_profiles:
     d = trt[p]
     h = d.loc[d["hit"]]
+    comparable = np.isfinite(h[["term_pct_of_total_var", "count_max_pct"]]).all(axis=1)
+    count_linked = comparable & (h["term_pct_of_total_var"] <= h["count_max_pct"])
     tab = pd.DataFrame(
         {
             "hits": h.groupby("treatment").size(),
             "hits_treatment_dominant": h.groupby("treatment")["covariate_safe"].sum(),
+            "hits_count_linked": count_linked.groupby(h["treatment"]).sum(),
+            "hits_count_comparison_unavailable": (~comparable)
+            .groupby(h["treatment"])
+            .sum(),
             "median_treatment_share_pct": d.groupby("treatment")[
                 "term_pct_of_total_var"
             ].median(),
@@ -1430,10 +1472,8 @@ for p in main_profiles:
             ].median(),
         }
     ).reindex(all_treatments)
-    tab[["hits", "hits_treatment_dominant"]] = tab[
-        ["hits", "hits_treatment_dominant"]
-    ].fillna(0)
-    tab["hits_count_linked"] = tab["hits"] - tab["hits_treatment_dominant"]
+    hit_cols = [c for c in tab.columns if c.startswith("hits")]
+    tab[hit_cols] = tab[hit_cols].fillna(0)
     tab["profile"] = p
     count_view.append(tab.reset_index())
 count_view = pd.concat(count_view)
@@ -1484,12 +1524,39 @@ feat_count.loc[feat_count["n_hits"] >= 3].sort_values("frac_treatment_driven").h
 # ## 20. Tumor-type specificity
 #
 # *For each (treatment, feature): does the coefficient differ between
-# tumor types (Kruskal-Wallis on per-patient coefficients)? Which tumor type
-# is the outlier, and is the hit confined to it?* With 2-5 patients per tumor
+# tumor types (Kruskal-Wallis on per-patient coefficients)? Is the hit confined
+# to one tumor type, and which type is the outlier?* With 2-5 patients per tumor
 # type the tests are underpowered, so the effect (`delta`) and the hit-based
 # specificity flag matter more than the p-value.
+#
+# `best_tumor_type` (and `delta`, the `*_in_type` columns) is the type the hits are
+# confined to, or the type with the largest coefficient contrast when there is none.
+# The largest contrast is always kept in `max_contrast_tumor_type` / `max_contrast_delta`.
 
 # In[43]:
+
+
+TUMOR_SPECIFICITY_DTYPES = {
+    "treatment": object,
+    "feature": object,
+    "drug": object,
+    "therapeutic_category": object,
+    "best_tumor_type": object,
+    "n_patients_in_type": "int64",
+    "delta": float,
+    "mean_coef_in_type": float,
+    "hit_frac_in_type": float,
+    "hit_frac_elsewhere": float,
+    "max_contrast_tumor_type": object,
+    "max_contrast_delta": float,
+    "kruskal_p": float,
+    "tumor_type_specific": bool,
+}
+
+
+def hits_confined_to(hit, inside):
+    """True when at least half of >= 2 patients of a tumor type are hits and no other patient is."""
+    return inside.sum() >= 2 and hit[inside].mean() >= 0.5 and not hit[~inside].any()
 
 
 def tumor_type_specificity(df):
@@ -1505,11 +1572,14 @@ def tumor_type_specificity(df):
             pval = kruskal(*[coef[tt == t] for t in types])[1]
         except ValueError:  # every coefficient identical
             pval = np.nan
-        best, best_delta = None, 0.0
-        for t in types:
-            delta = coef[tt == t].mean() - coef[tt != t].mean()
-            if abs(delta) >= abs(best_delta):
-                best, best_delta = t, delta
+        deltas = {t: coef[tt == t].mean() - coef[tt != t].mean() for t in types}
+        max_contrast, max_contrast_delta = None, 0.0
+        for t, delta in deltas.items():
+            if abs(delta) >= abs(max_contrast_delta):
+                max_contrast, max_contrast_delta = t, delta
+        # at most one type can qualify: it has hits and every other type has none
+        confined = next((t for t in types if hits_confined_to(hit, tt == t)), None)
+        best = max_contrast if confined is None else confined
         inside, outside = tt == best, tt != best
         rows.append(
             {
@@ -1519,24 +1589,26 @@ def tumor_type_specificity(df):
                 "therapeutic_category": g["therapeutic_category"].iloc[0],
                 "best_tumor_type": best,
                 "n_patients_in_type": int(inside.sum()),
-                "delta": best_delta,
+                "delta": deltas.get(best, np.nan),
                 "mean_coef_in_type": coef[inside].mean(),
                 "hit_frac_in_type": hit[inside].mean(),
                 "hit_frac_elsewhere": hit[outside].mean(),
+                "max_contrast_tumor_type": max_contrast,
+                "max_contrast_delta": max_contrast_delta,
                 "kruskal_p": pval,
+                "tumor_type_specific": confined is not None,
             }
         )
-    out = pd.DataFrame(rows)
+    # the dtypes keep an empty table usable by the merges and plots below
+    out = pd.DataFrame(rows, columns=list(TUMOR_SPECIFICITY_DTYPES)).astype(
+        TUMOR_SPECIFICITY_DTYPES
+    )
     ok = out["kruskal_p"].notna()
     out["kruskal_fdr"] = np.nan
-    out.loc[ok, "kruskal_fdr"] = multipletests(
-        out.loc[ok, "kruskal_p"], method="fdr_bh"
-    )[1]
-    out["tumor_type_specific"] = (
-        (out["n_patients_in_type"] >= 2)
-        & (out["hit_frac_in_type"] >= 0.5)
-        & (out["hit_frac_elsewhere"] == 0)
-    )
+    if ok.any():
+        out.loc[ok, "kruskal_fdr"] = multipletests(
+            out.loc[ok, "kruskal_p"], method="fdr_bh"
+        )[1]
     return out
 
 
@@ -1610,7 +1682,7 @@ ts_all.groupby(["profile", "best_tumor_type", "therapeutic_category"]).size().re
 #
 # * **replicated** -- hit in >=3 patients, >=80% same sign
 # * **tumor-type-specific** -- hit confined to one tumor type (section 20)
-# * **dose-dependent** -- among patients with a hit at either dose, >=2 patients and >=75% show the same sign with a larger |effect| at the higher dose
+# * **dose-dependent** -- comparing each drug's own lowest and highest dose: among patients with a hit at either of the two, >=2 patients and >=75% show the same sign with a larger |effect| at the higher dose
 # * **MOA-consistent** -- feature is hit by >=50% of the (>=2) drugs of that MOA
 #
 # The shortlist keeps pairs passing at least one and records which. Count
@@ -1619,26 +1691,29 @@ ts_all.groupby(["profile", "best_tumor_type", "therapeutic_category"]).size().re
 # In[46]:
 
 
-def dose_value(label):
-    num = float("".join(c for c in label if c.isdigit() or c == "."))
-    return num * (1000 if "uM" in label else 1)
-
-
 dose_dep = {}
 for p in main_profiles:
-    d = trt[p]
+    d = trt[p].dropna(subset=["coefficient"])
     multi = d.groupby("drug")["dose"].nunique()
     d = d.loc[d["drug"].isin(multi[multi > 1].index)].assign(
         hit_i=lambda x: x["hit"].astype(int)
     )
     idx = ["patient", "drug", "feature"]
-    coefw = d.pivot_table(index=idx, columns="dose", values="coefficient")
-    hitw = d.pivot_table(index=idx, columns="dose", values="hit_i", aggfunc="max")
-    cols = sorted(coefw.columns, key=dose_value)
-    lo, hi = cols[0], cols[-1]
-    t = pd.DataFrame(
-        {"lo": coefw[lo], "hi": coefw[hi], "any_hit": hitw.max(axis=1) > 0}
-    ).dropna(subset=["lo", "hi"])
+    endpoint_tables = []
+    for _, drug_df in d.groupby("drug"):
+        # only the drug's own lowest and highest dose count, for growth and for hits
+        lo, hi = dose_endpoints(drug_df["dose"].unique())
+        drug_df = drug_df.loc[drug_df["dose"].isin([lo, hi])]
+        coefw = drug_df.pivot_table(index=idx, columns="dose", values="coefficient")
+        hitw = drug_df.pivot_table(
+            index=idx, columns="dose", values="hit_i", aggfunc="max"
+        )
+        endpoint_tables.append(
+            pd.DataFrame(
+                {"lo": coefw[lo], "hi": coefw[hi], "any_hit": hitw.max(axis=1) > 0}
+            ).dropna(subset=["lo", "hi"])
+        )
+    t = pd.concat(endpoint_tables)
     t["grows"] = (np.sign(t["lo"]) == np.sign(t["hi"])) & (
         t["hi"].abs() > t["lo"].abs()
     )
@@ -1741,7 +1816,7 @@ shortlist.sort_values(["n_criteria", "needle_score"], ascending=False).head(20)[
 
 # ## 22. Is MOA consistency more than chance?
 #
-# *Mean treatment signatures are correlated between all pairs of drugs. Is the
+# *Mean treatment signatures (doses averaged, so every drug pair counts once) are correlated between all pairs of drugs. Is the
 # average correlation between different drugs of the same MOA higher than
 # between drugs of different MOAs? Tested by permuting MOA labels over drugs.*
 
@@ -1753,44 +1828,37 @@ for p in main_profiles:
     mean_sig = trt[p].pivot_table(
         index="feature", columns="treatment", values="coefficient", aggfunc="mean"
     )
-    corr = mean_sig.corr()
-    meta = (
-        trt[p]
-        .drop_duplicates("treatment")
-        .set_index("treatment")[["drug", "therapeutic_category"]]
-        .reindex(corr.index)
-    )
+    # average a drug's doses, so each drug pair is one observation in the contrast
+    drug_of = trt[p].drop_duplicates("treatment").set_index("treatment")["drug"]
+    corr = mean_sig.T.groupby(drug_of).mean().T.corr()
+    moa_by_drug = trt[p].drop_duplicates("drug").set_index("drug")
+    moa_arr = moa_by_drug["therapeutic_category"].reindex(corr.index).to_numpy(object)
     iu = np.triu_indices(len(corr), 1)
     c = corr.values[iu]
-    drug_arr = meta["drug"].to_numpy(dtype=object)
-    diff_drug = drug_arr[iu[0]] != drug_arr[iu[1]]
 
     def contrast(moa_arr):
         same = moa_arr[iu[0]] == moa_arr[iu[1]]
-        return np.nanmean(c[diff_drug & same]) - np.nanmean(c[diff_drug & ~same])
+        return np.nanmean(c[same]) - np.nanmean(c[~same])
 
-    moa_arr = meta["therapeutic_category"].to_numpy(dtype=object)
     obs = contrast(moa_arr)
-    moa_by_drug = meta.drop_duplicates("drug").set_index("drug")["therapeutic_category"]
-    perms = []
-    for _ in range(2000):
-        shuffled = pd.Series(
-            RNG.permutation(moa_by_drug.to_numpy(dtype=object)), index=moa_by_drug.index
-        )
-        perms.append(contrast(meta["drug"].map(shuffled).to_numpy(dtype=object)))
-    perms = np.array(perms)
+    perms = np.array([contrast(RNG.permutation(moa_arr)) for _ in range(2000)])
+    # draws without a within- or between-MOA pair are undefined and not part of the null
+    valid_perms = perms[~np.isnan(perms)]
+    testable = not np.isnan(obs) and len(valid_perms) > 0
     perm_store[p] = (obs, perms)
     moa_test_rows.append(
         {
             "profile": p,
             "observed_within_minus_between": obs,
-            "perm_mean": perms.mean(),
-            "p_value": (1 + (perms >= obs).sum()) / (1 + len(perms)),
+            "perm_mean": valid_perms.mean() if len(valid_perms) else np.nan,
+            "p_value": (1 + (valid_perms >= obs).sum()) / (1 + len(valid_perms))
+            if testable
+            else np.nan,
         }
     )
     same = moa_arr[iu[0]] == moa_arr[iu[1]]
     for moa in np.unique(moa_arr[iu[0]][same]):
-        sel = diff_drug & same & (moa_arr[iu[0]] == moa)
+        sel = same & (moa_arr[iu[0]] == moa)
         if sel.sum():
             moa_within_rows.append(
                 {
