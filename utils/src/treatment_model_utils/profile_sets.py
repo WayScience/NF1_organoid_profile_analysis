@@ -279,6 +279,10 @@ def profile_set_paths(
     """Output locations of a profile set (and model family) of the module.
 
     The data split is shared by both families; models and results are not.
+    ``profiles`` is the set's profile parquet: pass it to ``is_cached`` so that
+    re-normalizing or re-featurizing a set invalidates the models trained on it,
+    which the split file alone does not (its modification time is kept when the
+    stratification is unchanged).
     """
     if family not in MODEL_FAMILIES:
         raise ValueError(f"Unknown model family {family!r}")
@@ -286,6 +290,7 @@ def profile_set_paths(
     trained_models = module_subdir(root_dir, "trained_models", profile_set, family)
     return {
         "module_dir": (root_dir / "7.treatment_predictive_model").resolve(strict=True),
+        "profiles": root_dir / PROFILE_SETS[profile_set]["path"],
         "data_splits_dir": data_splits_dir,
         "split_idx": data_splits_dir / "split_idx.parquet",
         "split_counts": data_splits_dir / "split_counts.parquet",

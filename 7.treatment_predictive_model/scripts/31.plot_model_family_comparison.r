@@ -37,6 +37,8 @@ tests_path <- file.path(comparison_dir, "family_tests.parquet")
 output_pdf_path <- file.path(figures_dir, "model_family_comparison.pdf")
 
 base_size <- 18
+# the same set labels as the other figures that compare profile sets
+profile_set_labels <- comparison_profile_set_labels()
 task_labels <- c(
     cytotoxic = "Cytotoxic vs. DMSO", meki = "MEKi vs. DMSO",
     treatment = "Treatment + dose models", target = "Target models"
@@ -57,11 +59,15 @@ scores_df <- read_parquet(scores_path) %>%
     mutate(family_label = factor(
         unname(model_family_labels[Metadata_model_family]), levels = unname(model_family_labels)
     )) %>%
+    # the no-skill levels are dropped here: this figure reads every score
+    # against its shuffled-feature score instead, drawn beside it
     select(-ends_with("_no_skill")) %>%
     pivot_longer(all_of(names(all_score_labels)), names_to = "metric", values_to = "score") %>%
     filter(!is.na(score)) %>%
     # cytotoxic / MEKi models: one point per patient; one-vs-DMSO: one per model
     mutate(is_point = (Metadata_model_type == "binary") == (Metadata_Biology_PatientTumor != "pooled"))
+# the sets actually drawn, so a partial run shows in every caption
+drawn_profile_sets <- unique(scores_df$Metadata_profile_set)
 tests_df <- add_labels(read_parquet(tests_path))
 
 options(repr.plot.width = 18, repr.plot.height = 12)
@@ -305,7 +311,8 @@ plot_set_roc_auc <- function(profile_set) {
         mutate(
             task_label = factor(unname(task_labels[Metadata_task]), levels = unname(task_labels)),
             scope_label = relabel_scope(Metadata_model_scope)
-        )
+        ) %>%
+        droplevels()
     note_df <- roc_df %>%
         group_by(task_label, scope_label) %>%
         summarise(
@@ -361,6 +368,10 @@ for (profile_set in unique(scores_df$Metadata_profile_set)) {
 
 n_sets <- length(unique(scores_df$Metadata_profile_set))
 save_plots_pdf(
-    lapply(c(overview_plots, paired_plots), add_provenance, size = 11), output_pdf_path,
+    lapply(
+        c(overview_plots, paired_plots), add_provenance, size = 11,
+        profile_sets = drawn_profile_sets
+    ),
+    output_pdf_path,
     width = c(rep(18, 4), rep(max(14, 8 + 3 * n_sets), 4)), height = 12
 )

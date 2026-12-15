@@ -29,7 +29,8 @@ source(file.path(root_dir, "utils", "r_plot_themes.r"))
 source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 source(file.path(module_dir, "utils", "model_plot_funcs.r"))
 profile_set_labels <- comparison_profile_set_labels()
-names(profile_set_palette) <- unname(profile_set_labels)
+# colours by set ID, so a renamed or missing label cannot shift them
+profile_set_palette <- profile_set_label_palette(profile_set_labels)
 
 figures_dir <- module_path(module_dir, "figures")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
@@ -64,6 +65,8 @@ scores_df <- bind_rows(lapply(names(model_family_labels), function(family) {
         ),
         Metadata_features = factor(Metadata_features, levels = c("real", "shuffled"))
     )
+# the sets actually drawn, so a partial run shows in every caption
+drawn_profile_sets <- unique(scores_df$Metadata_profile_set)
 fill_palette <- c(profile_set_palette, setNames("grey60", shuffled_label))
 
 plot_real_vs_shuffled <- function(points_df, pooled_df, label_data, facets, y_label, title, subtitle) {
@@ -92,7 +95,7 @@ plot_real_vs_shuffled <- function(points_df, pooled_df, label_data, facets, y_la
                 y = 1.08, label = sprintf("%.2f", score),
                 fontface = if_else(Metadata_features == "real", "bold", "italic")
             ),
-            position = position_dodge(width = 0.9), size = base_size / 4.8, colour = "black"
+            position = position_dodge(width = 0.8), size = base_size / 4.8, colour = "black"
         )
         + scale_fill_manual(values = fill_palette, breaks = shuffled_label, name = NULL)
         + scale_colour_manual(values = fill_palette, guide = "none")
@@ -158,7 +161,10 @@ one_vs_dmso_plots <- unname(Map(function(score_name, family) plot_real_vs_shuffl
 one_vs_dmso_plots
 
 save_plots_pdf(
-    lapply(c(control_plots, one_vs_dmso_plots), add_provenance, size = 11),
+    lapply(
+        c(control_plots, one_vs_dmso_plots), add_provenance, size = 11,
+        profile_sets = drawn_profile_sets
+    ),
     output_pdf_path,
     width = 18,
     height = 12

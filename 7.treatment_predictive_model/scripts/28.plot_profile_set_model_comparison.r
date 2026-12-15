@@ -30,7 +30,8 @@ source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 source(file.path(module_dir, "utils", "model_plot_funcs.r"))
 # mark the sets plotted from a different split design than the rest
 profile_set_labels <- comparison_profile_set_labels()
-names(profile_set_palette) <- unname(profile_set_labels)
+# colours by set ID, so a renamed or missing label cannot shift them
+profile_set_palette <- profile_set_label_palette(profile_set_labels)
 
 comparison_dir <- module_path(module_dir, "model_results", "profile_set_comparison")
 figures_dir <- module_path(module_dir, "figures")
@@ -71,6 +72,8 @@ test_df <- read_parquet(metrics_path) %>%
     filter(Metadata_split == "test") %>%
     label_df()
 ranks_df <- read_parquet(ranks_path) %>% label_df()
+# the sets actually drawn, so a partial run shows in every caption
+drawn_profile_sets <- unique(test_df$Metadata_profile_set)
 friedman_df <- read_parquet(friedman_path) %>%
     mutate(
         task_label = factor(unname(task_labels[Metadata_task]), levels = unname(task_labels)),
@@ -219,8 +222,12 @@ summary_plots <- lapply(names(all_score_labels), plot_summary)
 summary_plots
 
 save_plots_pdf(
-    lapply(c(overview_plots, patient_heatmap_plots, summary_plots), add_provenance),
+    lapply(
+        c(overview_plots, patient_heatmap_plots, summary_plots), add_provenance,
+        profile_sets = drawn_profile_sets
+    ),
     output_pdf_path,
-    width = rep(c(16, 26, 12), each = 4),
+    # one width and height per page kind, in the order the pages are built
+    width = rep(c(26, 26, 18), each = 4),
     height = rep(c(13, 15, 11), each = 4)
 )

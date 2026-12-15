@@ -58,6 +58,9 @@ print(f"Profile set: {PROFILE_SET}, model family: {MODEL_FAMILY}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, MODEL_FAMILY)
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_dir = paths["trained_models"].resolve(strict=True)
 shuffled_dir = paths["shuffled_models"].resolve(strict=True)
 model_results_dir = paths["model_results"]
@@ -170,7 +173,7 @@ model_paths = [
     path
     for path in model_dir.rglob("*.pt")  # real and shuffled models
 ]
-use_cached = is_cached([shuffled_metrics_path], inputs=[split_idx_path, *model_paths])
+use_cached = is_cached([shuffled_metrics_path], inputs=[*cache_inputs, *model_paths])
 if use_cached:
     print("Using saved scores (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
     metrics_df = pd.read_parquet(shuffled_metrics_path)
@@ -211,7 +214,7 @@ else:
 
 
 # ## Check the real models against their saved scores
-# The real models must score the same here as in `11` (cytotoxic and MEKi models, per patient) and `9` (one-vs-DMSO models). A difference would mean that the cells rebuilt above are not the cells the model was trained and tested on.
+# The real models must score the same here as in `12` (cytotoxic and MEKi models, per patient and pooled) and `10` (one-vs-DMSO models). A difference would mean that the cells rebuilt above are not the cells the model was trained and tested on.
 
 # In[ ]:
 
@@ -221,7 +224,6 @@ scope_df = pd.read_parquet(scope_metrics_path.resolve(strict=True))
 scope_df = scope_df[
     (scope_df["Metadata_model_type"] == "binary")
     & (scope_df["Metadata_split"] == "test")
-    & (scope_df[PATIENT_COL] != "pooled")
 ]
 scope_df = scope_df.assign(Metadata_model=scope_df["Metadata_task"])
 one_vs_dmso_df = pd.read_parquet(performance_path.resolve(strict=True)).assign(

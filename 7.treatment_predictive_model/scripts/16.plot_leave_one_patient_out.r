@@ -53,6 +53,12 @@ task_labels <- c(
     target = "Target models", treatment = "Treatment + dose models"
 )
 scope_note <- "Same test cells of the same patient for all three kinds of models"
+# the held-out patient still shaped the feature space (see step 5)
+normalization_note <- paste(
+    "The profiles were normalized, and their features selected, before this",
+    "module and with every patient, so a held-out patient still shaped the",
+    "feature space"
+)
 split_label <- "whole patients left out (\"never saw\" models); others: random 70/30 single-cell split"
 
 add_labels <- function(df) {
@@ -79,8 +85,8 @@ plot_trained_on <- function(tasks, metric, y_lab, chance = NULL, title = NULL) {
     note_df <- tests_df %>%
         filter(Metadata_task %in% tasks, Metadata_metric == metric, Metadata_compared_with == "all_patients") %>%
         mutate(note = sprintf(
-            "Never saw vs. all patients:\nworse in %d of %d tumors, p = %.2g",
-            n_tumors - n_leave_one_patient_out_better, n_tumors, wilcoxon_p
+            "Never saw vs. all patients:\nbetter in %d of %d tumors, p = %.2g",
+            n_leave_one_patient_out_better, n_tumors, wilcoxon_p
         ))
     (
         ggplot(plot_df, aes(x = trained_on, y = score))
@@ -112,7 +118,8 @@ overview_plot <- plot_trained_on(
     names(task_labels), "roc_auc", "Test ROC AUC", chance = 0.5,
     title = "Do the models work on a patient they never saw?"
 ) + labs(subtitle = paste0(
-    scope_note, ". Lines: tumors (mean over the models of a task). Bars and numbers: median over tumors. Dashed: chance"
+    scope_note, ". Lines: tumors (mean over the models of a task). Bars and numbers: median over tumors. Dashed: chance\n",
+    normalization_note
 ))
 binary_tasks <- names(binary_task_labels)
 module_scores_plot <- wrap_plots(
@@ -124,7 +131,8 @@ module_scores_plot <- wrap_plots(
 ) + plot_annotation(
     title = "The other test scores of the module", subtitle = paste0(
         scope_note, ". Lines: tumors. Bars and numbers: median over tumors\n",
-        "The no-skill level of PR AUC and F1 depends on the share of treated cells, so it differs between patients"
+        "The no-skill level of PR AUC and F1 depends on the share of treated cells, so it differs between patients\n",
+        normalization_note
     ),
     theme = theme(
         plot.title = element_text(size = base_size * 1.2, face = "bold"),
@@ -171,7 +179,7 @@ plot_unseen_heatmap <- function(df, title) {
         + facet_grid(~task_label, scales = "free_x", space = "free_x")
         + labs(
             x = "Model (trained on the other patients)", y = "Patient the model never saw", title = title,
-            subtitle = "Blank: too few cells. Columns: best mean first"
+            subtitle = paste0("Blank: too few cells. Columns: best mean first\n", normalization_note)
         )
         + theme_manuscript(base_size = base_size, x_text = "angled")
         + theme(
@@ -209,9 +217,14 @@ treatment_heatmap
 
 model_df <- metrics_df %>%
     mutate(model_label = model_display(Metadata_task, Metadata_model)) %>%
+    # the tumor count labels the model, so it must not depend on the scope:
+    # one differing count would split a model into two rows of the plot
+    group_by(task_label, Metadata_task, model_label) %>%
+    mutate(model_label = paste0(
+        model_label, " (", n_distinct(Metadata_Biology_PatientTumor), ")"
+    )) %>%
     group_by(task_label, Metadata_task, model_label, trained_on, Metadata_model_scope) %>%
-    summarise(roc_auc = mean(roc_auc), n_tumors = n(), .groups = "drop") %>%
-    mutate(model_label = paste0(model_label, " (", n_tumors, ")"))
+    summarise(roc_auc = mean(roc_auc), .groups = "drop")
 dependence_plot <- wrap_plots(lapply(c("target", "treatment"), function(task) {
     df <- filter(model_df, if (task == "target") Metadata_task != "treatment" else Metadata_task == "treatment")
     model_order <- df %>%
@@ -235,7 +248,7 @@ dependence_plot <- wrap_plots(lapply(c("target", "treatment"), function(task) {
     )
 }), nrow = 1, guides = "collect") + plot_annotation(
     title = "How much does each model depend on having seen the patient?",
-    subtitle = paste0(scope_note, ". Parentheses: tumors. Dashed: chance"),
+    subtitle = paste0(scope_note, ". Parentheses: tumors. Dashed: chance\n", normalization_note),
     theme = theme(
         plot.title = element_text(size = base_size * 1.2, face = "bold"),
         plot.subtitle = element_text(size = base_size * 0.85)

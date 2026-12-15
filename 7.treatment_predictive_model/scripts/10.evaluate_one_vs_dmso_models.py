@@ -62,6 +62,9 @@ print(f"Profile set: {PROFILE_SET}, model family: {MODEL_FAMILY}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, MODEL_FAMILY)
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_dir = (paths["trained_models"] / "one_vs_dmso").resolve(strict=True)
 model_results_dir = paths["model_results"]
 predictions_path = model_results_dir / "one_vs_dmso_predictions.parquet"
@@ -82,7 +85,7 @@ TARGET_COL = "Metadata_Experiment_Target"
 
 
 if is_cached(
-    [predictions_path], inputs=[split_idx_path, *sorted(model_dir.glob("*.pt"))]
+    [predictions_path], inputs=[*cache_inputs, *sorted(model_dir.glob("*.pt"))]
 ):
     print("Using saved predictions (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
     predictions_df = pd.read_parquet(predictions_path)
@@ -147,6 +150,8 @@ def cross_test_rows(preds: pd.DataFrame, task: str, label: str) -> list[dict]:
             control_patients & set(tested_df[PATIENT_COL])
         )
         scored = preds[in_shared]
+        # the scores below see only these cells, so the counts must too
+        scored_tested = scored[scored["Metadata_tested"] == tested["Metadata_tested"]]
         rows.append(
             {
                 "Metadata_tested": tested["Metadata_tested"],
@@ -156,11 +161,13 @@ def cross_test_rows(preds: pd.DataFrame, task: str, label: str) -> list[dict]:
                 "Metadata_relation": relation_to_model(
                     tested, task, label, targets.get(label)
                 ),
-                "n_cells": len(tested_df),
-                "n_patients": tested_df[PATIENT_COL].nunique(),
-                "fraction_predicted_treated": (tested_df["probability"] >= 0.5).mean(),
+                "n_cells": len(scored_tested),
+                "n_patients": scored_tested[PATIENT_COL].nunique(),
+                "fraction_predicted_treated": (
+                    scored_tested["probability"] >= 0.5
+                ).mean(),
                 **model_scores(
-                    scored[scored["Metadata_tested"] == tested["Metadata_tested"]],
+                    scored_tested,
                     scored[scored[TREATMENT_COL] == CONTROL],
                     scored,
                     label,

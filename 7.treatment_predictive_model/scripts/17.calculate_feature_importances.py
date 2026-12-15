@@ -91,7 +91,8 @@ for model in progress_bar(
     coefficient = elastic_net.coef_
     importance = np.abs(coefficient)
     shuffled_importance = np.abs([null.coef_ for null in shuffled])
-    rank = pd.Series(importance).rank(ascending=False, method="first")
+    # to_numpy: assign by position, like the arrays around it
+    rank = pd.Series(importance).rank(ascending=False, method="first").to_numpy()
     importance_dfs.append(
         features_df.assign(
             Metadata_model_type=model.model_type,
@@ -101,7 +102,7 @@ for model in progress_bar(
             **{PATIENT_COL: model.patient or "pooled"},
             coefficient=coefficient,
             importance=importance,
-            rank=rank.where(importance > 0),
+            rank=np.where(importance > 0, rank, np.nan),
             fold_agreement=(
                 np.sign(elastic_net.cv_coefs_) == np.sign(coefficient)
             ).mean(axis=0),

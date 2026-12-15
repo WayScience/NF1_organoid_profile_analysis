@@ -41,6 +41,9 @@ comparison_dir = module_subdir(root_dir, "model_results", "featurization_compari
 comparison_dir.mkdir(parents=True, exist_ok=True)
 
 # output table -> each profile set's input file
+# these comparisons are the MLPs of every set; the family is passed explicitly,
+# so an elastic-net run cannot change which files are read
+MODEL_FAMILY = "mlp"
 TABLES = {
     "binary_summary": "binary_evaluation_summary.parquet",
     "one_vs_dmso_performance": "one_vs_dmso_performance.parquet",
@@ -56,17 +59,21 @@ TABLES = {
 
 table_parts = {table: [] for table in TABLES}
 for profile_set in PROFILE_SETS:
-    results_dir = profile_set_paths(root_dir, profile_set)["model_results"]
+    results_dir = profile_set_paths(root_dir, profile_set, MODEL_FAMILY)[
+        "model_results"
+    ]
     missing = [name for name in TABLES.values() if not (results_dir / name).exists()]
     if missing:
         print(f"Skipping {profile_set}: missing {missing}")
         continue
     for table, file_name in TABLES.items():
-        table_parts[table].append(
-            pd.read_parquet(results_dir / file_name).assign(
-                Metadata_profile_set=profile_set
-            )
-        )
+        table_df = pd.read_parquet(results_dir / file_name)
+        # the tables already name their set; disagreement means the directory
+        # holds results of another set, which must not be compiled silently
+        saved_sets = set(table_df.get("Metadata_profile_set", pd.Series(dtype=str)))
+        if saved_sets - {profile_set}:
+            raise ValueError(f"{file_name} of {profile_set} holds {saved_sets}")
+        table_parts[table].append(table_df.assign(Metadata_profile_set=profile_set))
 
 
 # ## Save the combined tables
@@ -74,9 +81,12 @@ for profile_set in PROFILE_SETS:
 # In[ ]:
 
 
+if not all(table_parts.values()):
+    raise ValueError("No profile set has every table: run the per-set steps first")
 tables = {
     table: pd.concat(parts, ignore_index=True) for table, parts in table_parts.items()
 }
+print(f"{len(table_parts['binary_summary'])} profile sets compiled")
 for table, table_df in tables.items():
     table_df.to_parquet(comparison_dir / f"{table}.parquet", index=False)
 

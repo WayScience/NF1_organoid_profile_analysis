@@ -48,6 +48,9 @@ print(f"Profile set: {PROFILE_SET}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, "elastic_net")
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_results_dir = paths["model_results"]
 model_results_dir.mkdir(parents=True, exist_ok=True)
 # one table per kind of model, named like the MLPs' tables
@@ -88,9 +91,10 @@ pd.DataFrame(
 
 search_dfs = {model_type: [] for model_type in hparam_search_paths}
 trained_paths = set()  # files written by this run (a target can share one)
+searched_paths = set()  # files already recorded below, for the same reason
 n_reused = 0
 for model in progress_bar(models, desc="Elastic nets"):
-    if model.path in trained_paths or is_cached([model.path], inputs=[split_idx_path]):
+    if model.path in trained_paths or is_cached([model.path], inputs=cache_inputs):
         saved = load_model(model.path)
         n_reused += 1
     else:
@@ -107,6 +111,11 @@ for model in progress_bar(models, desc="Elastic nets"):
         save_model(saved, model.path)
         trained_paths.add(model.path)
     elastic_net = saved["model"][-1]
+    if model.path in searched_paths:
+        # a target whose class is one treatment and dose shares that model's
+        # file; its search is already recorded under the treatment's label
+        continue
+    searched_paths.add(model.path)
     search_dfs[model.model_type].append(
         saved["hparam_search"].assign(
             refit_converged=elastic_net.converged_,
@@ -129,6 +138,8 @@ print(
 # In[ ]:
 
 
+if not any(search_dfs.values()):
+    raise ValueError("No elastic nets: check the profile set and the cell counts")
 for model_type, path in hparam_search_paths.items():
     pd.concat(search_dfs[model_type], ignore_index=True).to_parquet(path, index=False)
 

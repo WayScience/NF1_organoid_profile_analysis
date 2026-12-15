@@ -52,6 +52,10 @@ rownames(importance_matrix) <- wide_df$Metadata_feature
 # a feature that no model selected would be an entirely white row
 selected <- rowSums(importance_matrix != 0) > 0
 importance_matrix <- importance_matrix[selected, , drop = FALSE]
+# a model that selected no feature is an all-white column that correlates with
+# nothing: it would sit at distance 1 from every model and still be counted
+used <- colSums(importance_matrix != 0) > 0
+importance_matrix <- importance_matrix[, used, drop = FALSE]
 models_df <- importances_df %>%
     distinct(
         model, Metadata_Biology_PatientTumor, Metadata_Experiment_Treatment, Metadata_Experiment_Dose,
@@ -76,7 +80,7 @@ features_df <- importances_df %>%
 features_df <- features_df[match(rownames(importance_matrix), features_df$Metadata_feature), ]
 cat(
     nrow(importance_matrix), "features x", ncol(importance_matrix), "models;",
-    sum(!selected), "features dropped because no model selected them\n"
+    sum(!selected), "features and", sum(!used), "models dropped as empty\n"
 )
 
 correlation_distance <- function(m) {

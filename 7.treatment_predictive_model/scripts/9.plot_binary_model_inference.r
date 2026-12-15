@@ -106,7 +106,7 @@ probability_vs_distance_plots <- lapply(names(binary_task_labels), function(task
         + scale_colour_manual(values = custom_treatment_palette, guide = "none")
         + facet_wrap(~Metadata_Experiment_Treatment, scales = "free_x")
         + labs(
-            x = "Distance from DMSO centroid (standardized feature space)",
+            x = "Distance from DMSO centroid (profile feature space)",
             y = "Predicted probability (positive class)",
             title = paste0(binary_task_labels[[task]], ": predicted probability vs. distance from DMSO")
         )

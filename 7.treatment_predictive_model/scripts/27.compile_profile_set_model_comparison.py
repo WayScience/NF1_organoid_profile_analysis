@@ -57,6 +57,9 @@ metrics_path = comparison_dir / "model_metrics.parquet"
 ranks_path = comparison_dir / "profile_set_ranks.parquet"
 friedman_path = comparison_dir / "friedman_tests.parquet"
 
+# this comparison is the MLPs of every set; the family is passed explicitly,
+# so an elastic-net run cannot change which files are read
+MODEL_FAMILY = "mlp"
 PATIENT_COL = "Metadata_Biology_PatientTumor"
 GROUP_COLS = ["Metadata_model_type", "Metadata_task", "Metadata_model_scope"]
 
@@ -70,7 +73,7 @@ GROUP_COLS = ["Metadata_model_type", "Metadata_task", "Metadata_model_scope"]
 metric_parts = []
 for profile_set in PROFILE_SETS:
     set_metrics_path = (
-        profile_set_paths(root_dir, profile_set)["model_results"]
+        profile_set_paths(root_dir, profile_set, MODEL_FAMILY)["model_results"]
         / "scope_comparison_metrics.parquet"
     )
     if not set_metrics_path.exists():
@@ -82,6 +85,8 @@ for profile_set in PROFILE_SETS:
         )
     )
 
+if not metric_parts:
+    raise ValueError("No profile set has a scope comparison: run the per-set steps")
 metrics_df = pd.concat(metric_parts, ignore_index=True)
 metrics_df.to_parquet(metrics_path, index=False)
 print(f"{metrics_df['Metadata_profile_set'].nunique()} profile sets compiled")
@@ -97,6 +102,8 @@ metrics_df[
 
 # ## Rank profile sets per patient (test split)
 # Within each task x model scope x patient, profile sets are ranked by each of the task's scores separately (1 = best, ties share the mean rank). Some sets cannot score every patient - e.g. the z >= 25 subset has almost no deep cells for the cytotoxic treatments (they kill the cells), so its cytotoxic scores are undefined for most patients. Sets that score fewer than `MIN_PATIENT_COVERAGE` of a task's patients are therefore left out of that task's ranking (listed in `excluded_profile_sets`; their scores are still plotted), and only patients scored by every remaining set are kept, so the ranked sets are compared on the same patients. The Friedman test asks whether any ranked set scores consistently higher than the others across those patients.
+#
+# Read that P-value as descriptive. The test treats a patient as a block of exchangeable scores, but for the treatment and target tasks a patient's score is a mean over the models that exist in each set, and the sets do not hold the same models; matching on patients does not fix that. The matched-model comparison of `25.compile_featurization_comparison.ipynb` compares like with like and is the cleaner test.
 
 # In[ ]:
 

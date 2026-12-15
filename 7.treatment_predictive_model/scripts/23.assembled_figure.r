@@ -46,7 +46,7 @@ figures_dir <- if (is_figure_5) {
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
 
 binary_pr_curve_path <- file.path(results_dir, "binary_pr_curve_points.parquet")
-binary_summary_path <- file.path(results_dir, "binary_per_patient_treatment_summary.parquet")
+binary_patient_treatment_path <- file.path(results_dir, "binary_per_patient_treatment_summary.parquet")
 confusion_path <- file.path(results_dir, "one_vs_dmso_target_confusion.parquet")
 performance_path <- file.path(results_dir, "one_vs_dmso_performance.parquet")
 # single-cell crops only exist for Figure 5 itself (they need its cell
@@ -69,7 +69,7 @@ panel_crops <- if (is_figure_5) {
     )
 }
 
-binary_summary_df <- read_parquet(binary_summary_path)
+binary_summary_df <- read_parquet(binary_patient_treatment_path)
 panel_binary_heatmap <- plot_binary_inference_heatmap(
     binary_summary_df, base_size = base_size,
     title = "Binary classifiers applied to every treatment"

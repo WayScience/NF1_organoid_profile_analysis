@@ -47,6 +47,9 @@ print(f"Profile set: {PROFILE_SET}, model family: {MODEL_FAMILY}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, MODEL_FAMILY)
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_dir = (paths["trained_models"] / "binary").resolve(strict=True)
 model_results_dir = paths["model_results"]
 model_results_dir.mkdir(parents=True, exist_ok=True)
@@ -69,9 +72,7 @@ SPLITS = ("train", "test")
 # In[ ]:
 
 
-if is_cached(
-    [inference_path], inputs=[split_idx_path, *sorted(model_dir.glob("*.pt"))]
-):
+if is_cached([inference_path], inputs=[*cache_inputs, *sorted(model_dir.glob("*.pt"))]):
     inference_df = pd.read_parquet(inference_path)
     print("Using saved scores (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
 else:

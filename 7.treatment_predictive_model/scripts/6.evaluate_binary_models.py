@@ -19,6 +19,7 @@ from sklearn.metrics import (
     precision_recall_curve,
 )
 from treatment_model_utils import (
+    MIN_TEST_CELLS,
     PER_PATIENT,
     binary_scores,
     get_model_family,
@@ -45,6 +46,9 @@ print(f"Profile set: {PROFILE_SET}, model family: {MODEL_FAMILY}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, MODEL_FAMILY)
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_dir = (paths["trained_models"] / "binary").resolve(strict=True)
 model_results_dir = paths["model_results"]
 model_results_dir.mkdir(parents=True, exist_ok=True)
@@ -65,7 +69,7 @@ EVAL_SPLITS = ("train", "test")
 
 
 if is_cached(
-    [predictions_path], inputs=[split_idx_path, *sorted(model_dir.glob("*.pt"))]
+    [predictions_path], inputs=[*cache_inputs, *sorted(model_dir.glob("*.pt"))]
 ):
     predictions_df = pd.read_parquet(predictions_path)
     print("Using saved predictions (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
@@ -151,7 +155,7 @@ def summarize(group: pd.DataFrame) -> pd.Series:
     return pd.Series(
         {
             "n_cells": len(group),
-            **binary_scores(y_true, y_prob),
+            **binary_scores(y_true, y_prob, min_cells=MIN_TEST_CELLS),
             "brier_score": brier_score_loss(y_true, y_prob),
         }
     )

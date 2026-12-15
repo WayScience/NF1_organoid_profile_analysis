@@ -7,7 +7,7 @@
 # - **correct** examples are called treated (probability of at least 0.5);
 # - **incorrect** examples are called DMSO.
 #
-# Within each group, cells are tried in order of distance to the group's mean feature profile, and the first ones that pass the image quality checks (below) are kept. The crops illustrate the predictions; they do not measure how often a model is correct. The percentage above each column is the share of the target's test cells called treated; it does not count DMSO cells that are wrongly called treated.
+# Within each group, cells are tried in order of distance to the group's mean feature profile, and the first ones that pass the image quality checks (below) are kept. The crops illustrate the predictions; they do not measure how often a model is correct. The percentage above each column is the share of the target's test cells that **its own model** calls treated. That is not the diagonal of the confusion matrix in panel C of Figure 5: there every target model scores the cell and the most probable one calls it, so a cell counted here can be called another target there. It also does not count DMSO cells that are wrongly called treated.
 
 # In[ ]:
 
@@ -88,6 +88,7 @@ OUTSIDE_BRIGHTNESS = 0.4  # dim everything outside the scored cell
 
 
 # ## Find the candidate cells
+# Unlike the other steps, this one has no cache: reading the images is the most expensive work in the module, but the crops are the only output and they are picked from the predictions by a fixed rule, so a rerun rewrites the same file. `run_training_locally.sh` runs it for the Figure 5 set and the MLPs alone.
 
 # In[ ]:
 
@@ -111,8 +112,9 @@ if probability[target.isin(MOA_CLASSES)].isna().any():
     raise ValueError("Some test cells of the shown targets have no prediction")
 predicted = target.where(probability >= 0.5, CONTROL_LABEL)
 
-# share of each target's test cells called treated, shown above its column
-class_recall = predicted.eq(target).groupby(target).mean()
+# shown above each column: the share each target's own model calls treated, with no other model
+# competing for the cell (unlike the ensemble calls of step 10)
+class_called_treated = predicted.eq(target).groupby(target).mean()
 
 qc_cols = [col for col in test_df.columns if col.startswith("Metadata_cqc_")]
 extent = np.maximum(
@@ -143,6 +145,8 @@ def crop_square(image: np.ndarray, center_y: int, center_x: int) -> np.ndarray:
 
 def load_crop(cell: pd.Series) -> dict | None:
     """The cell's mask and channel crops, or None if it fails a quality check."""
+    # the same identifier as Metadata_Experiment_WellFOV, in the layout the
+    # image and mask directories are named with
     image_set = f"{cell['Metadata_Experiment_Well']}-{cell['Metadata_Imaging_FieldID']}"
     patient_dir = image_data_dir / cell["Metadata_Biology_PatientTumor"]
     mask_dir = patient_dir / "segmentation_masks" / image_set
@@ -181,8 +185,9 @@ def load_crop(cell: pd.Series) -> dict | None:
     channels["DNA"] = read_slice(
         image_dir / f"{image_set}_{channel_mapping['DNA']}.tif"
     )
-    # hazy, out-of-focus fields have a bright surround relative to the nucleus
-    surround = channels["DNA"][cell_labels == 0]
+    # hazy, out-of-focus fields have a bright surround relative to the nucleus;
+    # zeros are padding from outside the field of view, not real background
+    surround = channels["DNA"][(cell_labels == 0) & (channels["DNA"] > 0)]
     if surround.size and np.median(channels["DNA"][nucleus]) < MIN_CONTRAST * max(
         np.median(surround), 1
     ):
@@ -198,12 +203,16 @@ def load_crop(cell: pd.Series) -> dict | None:
 def pick_examples(group: pd.DataFrame, n_examples: int, used_images: set) -> list:
     """Up to n_examples passing cells, closest to the group mean first.
 
-    No two examples of a class come from the same image (well and field).
+    No two examples come from the same image (well and field): the caller
+    shares ``used_images`` between the correct and incorrect cells of every
+    class, so the rule holds across classes too.
     """
     if group.empty:
         return []
     features = group[feature_cols].to_numpy(dtype=float)
-    distance = np.nansum((features - np.nanmean(features, axis=0)) ** 2, axis=1)
+    if np.isnan(features).any():
+        raise ValueError("Features with missing values: the split should drop them")
+    distance = ((features - features.mean(axis=0)) ** 2).sum(axis=1)
     picked = []
     for position in np.argsort(distance, kind="stable"):
         cell = group.iloc[position]
@@ -294,7 +303,7 @@ for example in examples:
                 "Metadata_predicted_label": example["predicted"],
                 "Metadata_outcome": example["outcome"],
                 "Metadata_example_number": example["number"],
-                "Metadata_class_recall": class_recall[
+                "Metadata_class_called_treated": class_called_treated[
                     cell["Metadata_Experiment_Target"]
                 ],
                 "Metadata_Experiment_Treatment": cell["Metadata_Experiment_Treatment"],
@@ -313,5 +322,16 @@ for example in examples:
     )
 
 crops_df = pd.concat(crop_tables, ignore_index=True)
+# every crop is CROP_SIZE pixels, so one scale bar fits all of them only while
+# the pixel size is the same in every image
+resolutions = crops_df["Metadata_Microscopy_XResolutionUm"].unique()
+if len(resolutions) > 1:
+    raise ValueError(
+        f"Crops of {len(resolutions)} pixel sizes: {resolutions}; size the crop "
+        "in microns instead of pixels"
+    )
 crops_df.to_parquet(crops_path, index=False)
-print(f"Saved {len(examples)} crops of {CROP_SIZE} x {CROP_SIZE} pixels")
+print(
+    f"Saved {len(examples)} crops of {CROP_SIZE} x {CROP_SIZE} pixels "
+    f"({CROP_SIZE * resolutions[0]:.0f} um)"
+)

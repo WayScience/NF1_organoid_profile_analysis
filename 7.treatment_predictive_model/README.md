@@ -112,6 +112,8 @@ All models of a patient share the same DMSO cells, so patient-specific features 
 ### 7. Assemble the figures (steps 22-24)
 
 Step 22 picks example cells that the target models called correctly and incorrectly, and crops them from the images.
+Each cell is scored by its own target's model alone, so the percentage in a column header of panel E is the share of that target's test cells its own model calls treated.
+That is not the diagonal of panel C, where every target model competes for the cell and the most probable one calls it.
 Steps 23 and 24 build Figure 5 and its supplement from saved results; they do not recompute any score.
 
 ### 8. Compare profile sets and model families (steps 25-31)
@@ -154,6 +156,8 @@ For `p_predicted`, a cell is called the class of the most probable model, or DMS
 On a model's own class, this is the recall of that class.
 
 No score has a fixed chance level, so always compare a score with its no-skill level (the `*_no_skill` columns) and with the shuffled models.
+
+**Too few cells.** A score of a group with fewer than 5 cells in either class is saved as NaN, everywhere in the module, and the group is left out of the figure. A share of calls (`p_predicted`) depends on how many models compete for the cell, so compare it only within one table: steps 15-16 let fewer models compete than step 10, because a model is only compared where all three kinds of training exist.
 
 An elastic net can end up without any feature, mostly on shuffled data. It then gives every cell a probability of exactly 0.5. A `cytotoxic` or `meki` model like this scores exactly the no-skill PR AUC and F1; a `treatment` or `target` model never calls a cell its class.
 
@@ -278,8 +282,10 @@ If a training step fails, testing does not start. If a testing step fails, the o
 | `TREATMENT_MODEL_FAMILY=<family>` | A single testing notebook or script uses this family |
 | `TREATMENT_MODEL_FORCE_RERUN=1` | Ignores the cache and recomputes everything |
 
-**Caching.** Saved models are reused while they are newer than their data split, and saved predictions while they are newer than their models.
-The cache does not check the code or the profile files: after you change training settings or feature values, set `TREATMENT_MODEL_FORCE_RERUN=1`.
+**Caching.** Saved models are reused while they are newer than their data split *and* the profile parquet of their set, and saved predictions while they are newer than their models.
+The split file keeps its modification time when the stratification is unchanged, so the profile file is checked as well: re-normalizing or re-featurizing a set invalidates everything downstream.
+The cache does not check the code or the tuning settings (`N_TRIALS`, `N_CV_FOLDS`, `N_SHUFFLES`): after you change those, set `TREATMENT_MODEL_FORCE_RERUN=1`.
+`22.extract_moa_single_cell_crops` has no cache and crops again on every run.
 
 ## Shared code
 

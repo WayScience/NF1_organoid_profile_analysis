@@ -60,6 +60,8 @@ binary_summary_df <- read_parquet(binary_summary_path)
 binary_metric_panels <- lapply(names(score_labels), function(metric) {
     plot_binary_patient_metrics(binary_summary_df, metric, base_size = base_size)
 })
+# panels C and D below show one score each; a third would be dropped silently
+stopifnot(length(binary_metric_panels) == 2)
 
 performance_df <- read_parquet(performance_path)
 shuffled_df <- read_shuffled_metrics(module_dir, PROFILE_SET)

@@ -41,13 +41,23 @@ profile_set_labels <- c(
     cellprofiler_sc_2D_middle_slice = "2D CellProfiler (middle slice)",
     cellprofiler_sc_2D_middle_n_slice = "2D CellProfiler (middle n slices)"
 )
+# keyed by profile set ID; use profile_set_label_palette() to key it by label
 profile_set_palette <- setNames(
     c(
         "#1B9E77", "#66A61E", "#A6761D", "#D95F02", "#7570B3", "#E7298A",
         "#1F78B4", "#E6AB02", "#B8860B", "#FFD92F"
     ),
-    unname(profile_set_labels)
+    names(profile_set_labels)
 )
+
+profile_set_label_palette <- function(labels = profile_set_labels) {
+    #' The palette keyed by display label, looked up by set ID, never by position.
+    unknown <- setdiff(names(labels), names(profile_set_palette))
+    if (length(unknown) > 0) {
+        stop("No colour for profile set(s): ", paste(unknown, collapse = ", "))
+    }
+    setNames(unname(profile_set_palette[names(labels)]), unname(labels))
+}
 # featurization family of each profile set, for grouping comparisons
 profile_set_families <- c(
     zedprofiler_sc_3D = "3D hand-engineered",
@@ -86,11 +96,16 @@ comparison_profile_set_labels <- function() {
     profile_set_labels
 }
 
-provenance_label <- function(profile_set = NULL, split_label = NULL, family = NULL) {
+provenance_label <- function(profile_set = NULL, split_label = NULL, family = NULL,
+                             profile_sets = NULL) {
     #' Which profiles, model family and split design a figure was made from.
-    #' Leave profile_set / family NULL for figures that compare several.
+    #' Leave profile_set / family NULL for figures that compare several, and
+    #' give profile_sets (the set IDs drawn) so a partial run is visible.
     profiles <- if (is.null(profile_set)) {
-        "single-cell normalized profiles of each profile set"
+        sprintf(
+            "single-cell normalized profiles of %s profile set(s)",
+            if (is.null(profile_sets)) "each" else as.character(length(profile_sets))
+        )
     } else {
         paste("single-cell", profile_source_labels[[profile_set]])
     }
@@ -101,9 +116,10 @@ provenance_label <- function(profile_set = NULL, split_label = NULL, family = NU
     if (is.null(family)) label else paste0("Models: ", model_family_labels[[family]], "  |  ", label)
 }
 
-add_provenance <- function(plot, profile_set = NULL, size = 14, split_label = NULL, family = NULL) {
+add_provenance <- function(plot, profile_set = NULL, size = 14, split_label = NULL, family = NULL,
+                           profile_sets = NULL) {
     #' Stamp provenance_label() on a ggplot or patchwork figure as its caption.
-    caption <- provenance_label(profile_set, split_label, family)
+    caption <- provenance_label(profile_set, split_label, family, profile_sets)
     caption_theme <- theme(plot.caption = element_text(size = size, face = "bold", hjust = 1))
     if (inherits(plot, "patchwork")) {
         # wrap first, so the figure keeps its own title and annotation theme
@@ -823,10 +839,13 @@ plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um =
     #' (left to right), correct examples above incorrect ones. Every crop has
     #' its own scale bar. A missing example is left as an empty cell.
     class_df <- crops_df %>%
-        distinct(Metadata_true_label, Metadata_class_recall) %>%
-        arrange(desc(Metadata_class_recall)) %>%
+        distinct(Metadata_true_label, Metadata_class_called_treated) %>%
+        arrange(desc(Metadata_class_called_treated)) %>%
+        # the share this target's own model calls treated, with no other model
+        # competing for the cell: not the diagonal of the confusion matrix
         mutate(class_label = sprintf(
-            "%s\n%.0f%% correct", pretty_target(Metadata_true_label), 100 * Metadata_class_recall
+            "%s\n%.0f%% called treated",
+            pretty_target(Metadata_true_label), 100 * Metadata_class_called_treated
         ))
     row_df <- crops_df %>%
         distinct(Metadata_outcome, Metadata_example_number) %>%

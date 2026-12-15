@@ -4,7 +4,7 @@
 # # Which important features are shared, and which are unique?
 # Compares the top features of the per-patient elastic nets (`17.calculate_feature_importances.ipynb`) between patients and between treatments, for one profile set. Plotted in `20.plot_feature_importance_sharing.ipynb`.
 #
-# Each per-patient model contributes its 25 largest coefficients, so every model has the same say however many features it selected. A top feature **recurs** in another model if that model's top features hold the same feature with the same sign, or a feature that stands in for it (|r| of at least 0.8 across the train cells, with the matching sign): an elastic net picks more or less freely between strongly correlated features.
+# Each per-patient model contributes its 25 largest coefficients, so every model has the same say however many features it selected. A top feature **recurs** in another model if that model's top features hold the same feature with the same sign, or a feature that stands in for it (|r| of at least 0.8 across the train cells, with the matching sign): an elastic net picks more or less freely between strongly correlated features. The correlation is one number per feature pair, measured on all train cells of every patient and treatment pooled, not within the patient whose model is examined: a stand-in is a pair that moves together in this dataset, which is weaker than saying the model could have swapped one for the other.
 #
 # A top feature of a treatment model is then placed in one of four groups:
 #
@@ -16,6 +16,8 @@
 # | no | no | Unique to the patient x treatment |
 #
 # "Recurs" means in more of the other models than expected if each had picked its top features at random (binomial test, P < 0.05). With enough other models, one match alone is likely by chance. The top features of the cytotoxic and MEKi models are only compared between patients.
+#
+# That test is run per feature and per model, 25 features of each of dozens of models, and the P-values are **not** corrected for multiple testing: about one in twenty features of a model is expected to be labelled as recurring by chance. Read the per-feature labels of `feature_sharing.parquet` as a description of one model, not as evidence about one feature. The shares reported below do not rest on those labels: each is compared with a permutation of the same models, which carries the chance rate with it.
 #
 # **Limits.** All models of a patient share the same DMSO cells, so features that set these DMSO cells apart recur across the patient's treatments: "patient-specific" can reflect the patient's controls (or wells) as much as its response. "Unique" means not detected elsewhere, not proven absent: with few cells, a real feature can miss the top 25. Treatments given to fewer than 3 patients, and models that do not beat their shuffled-feature versions, are left out.
 #

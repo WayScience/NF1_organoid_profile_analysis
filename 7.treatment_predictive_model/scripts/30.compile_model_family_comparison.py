@@ -84,6 +84,8 @@ real_df = scores_df[scores_df["Metadata_features"] == "real"]
 n_cells = real_df.pivot(
     index=MODEL_KEYS, columns="Metadata_model_family", values="n_cells"
 )
+# the saved metrics hold counts, not cell indices: equal counts are a check,
+# not a proof that the families scored the same cells
 if not n_cells["mlp"].equals(n_cells["elastic_net"].rename("mlp")):
     raise ValueError("The two model families scored different models or cells")
 scores_df.to_parquet(scores_path, index=False)

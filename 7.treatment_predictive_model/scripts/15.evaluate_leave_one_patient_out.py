@@ -14,7 +14,7 @@
 #
 # `all_patients` against `leave_one_patient_out` shows how much an all-patient model depends on having seen the patient. Only patient and model pairs that exist in all three scopes are compared.
 #
-# **Scores.** ROC AUC (treated vs. DMSO) is reported for every task: it needs no threshold, 0.5 is always chance, and it does not depend on which other models exist. The scores of the rest of the module are saved too: PR AUC and F1 for the cytotoxic and MEKi models, `p_predicted` and `mean_probability` for the one-vs-DMSO models. For `p_predicted`, the models of a scope call each cell together, so every scope calls with the same set of models.
+# **Scores.** ROC AUC (treated vs. DMSO) is reported for every task: it needs no threshold, 0.5 is always chance, and it does not depend on which other models exist. The scores of the rest of the module are saved too: PR AUC and F1 for the cytotoxic and MEKi models, `p_predicted` and `mean_probability` for the one-vs-DMSO models. For `p_predicted`, the models of a scope call each cell together, so every scope calls with the same set of models. Only the models that exist in all three scopes compete here, which is fewer than in `10.evaluate_one_vs_dmso_models.ipynb`: a share of calls rises as competitors are removed, so do not compare a `p_predicted` of this table with one of that table. ROC AUC does not depend on which other models exist, which is why it is the score to read here.
 #
 # - `leave_one_patient_out_predictions.parquet`: one row per model and test cell of its held-out patient.
 # - `leave_one_patient_out_metrics.parquet`: one row per model, tumor and scope.
@@ -74,6 +74,9 @@ print(f"Profile set: {PROFILE_SET}, model family: {MODEL_FAMILY}")
 
 paths = profile_set_paths(root_dir, PROFILE_SET, MODEL_FAMILY)
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 results_dir = paths["model_results"]
 binary_predictions_path = results_dir / "binary_predictions.parquet"
 one_vs_dmso_predictions_path = results_dir / "one_vs_dmso_predictions.parquet"
@@ -101,7 +104,8 @@ models = list_leave_one_patient_out_models(
     cells["train"], cells["test"], paths["trained_models"]
 )
 if is_cached(
-    [predictions_path], inputs=[split_idx_path, *{model.path for model in models}]
+    [predictions_path],
+    inputs=[*cache_inputs, *sorted({model.path for model in models})],
 ):
     print("Using saved predictions (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
     lopo_df = pd.read_parquet(predictions_path)
@@ -192,16 +196,19 @@ cell_counts = (
 )
 n_cells, n_treated = cell_counts["size"], cell_counts["sum"]
 complete = n_cells.notna().all(axis=1)
+# the binary predictions carry no cell_idx, so the scopes are compared by
+# cell and class counts; equal counts do not prove the same cells
 for counts in (n_cells[complete], n_treated[complete]):
     if not (counts.nunique(axis=1) == 1).all():
-        raise ValueError("The scopes scored different cells")
+        raise ValueError("The scopes scored different numbers of cells")
 smallest_class = np.minimum(n_treated, n_cells - n_treated)
 enough = (smallest_class >= MIN_TEST_CELLS).all(axis=1)
 pairs_df = cell_counts.index[complete & enough].to_frame(index=False)
 n_lopo_pairs = int((smallest_class[LEAVE_ONE_PATIENT_OUT] >= MIN_TEST_CELLS).sum())
 print(
     f"{len(pairs_df)} model and tumor pairs compared; "
-    f"{n_lopo_pairs - len(pairs_df)} have no per-patient model to compare with"
+    f"{n_lopo_pairs - len(pairs_df)} dropped for want of the same model in "
+    "every scope, or too few test cells there"
 )
 predictions_df = predictions_df.merge(pairs_df, on=PAIR_COLS)
 
@@ -232,9 +239,11 @@ for (model_type, scope, task, label, patient), group in predictions_df.groupby(
         "roc_auc": roc_auc_score(y_true, own["probability"]),
     }
     if model_type == "binary":
-        row |= binary_scores(y_true, own["probability"])
+        row |= binary_scores(y_true, own["probability"], min_cells=MIN_TEST_CELLS)
     else:
-        row |= model_scores(own[y_true == 1], own[y_true == 0], group, label)
+        row |= model_scores(
+            own[y_true == 1], own[y_true == 0], group, label, min_cells=MIN_TEST_CELLS
+        )
     metric_rows.append(row)
 metrics_df = pd.DataFrame(metric_rows).assign(
     Metadata_profile_set=PROFILE_SET, Metadata_model_family=MODEL_FAMILY
@@ -285,6 +294,10 @@ for task, task_df in tumor_df.groupby("Metadata_task"):
         if paired.empty:
             continue
         for other in (ALL_PATIENTS, "per_patient"):
+            # a scope can be missing altogether, e.g. a task with no
+            # per-patient model in this profile set
+            if other not in paired or LEAVE_ONE_PATIENT_OUT not in paired:
+                continue
             difference = paired[LEAVE_ONE_PATIENT_OUT] - paired[other]
             test_rows.append(
                 {

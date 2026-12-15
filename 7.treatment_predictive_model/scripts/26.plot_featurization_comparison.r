@@ -30,7 +30,8 @@ source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 source(file.path(module_dir, "utils", "model_plot_funcs.r"))
 # mark the sets plotted from a different split design than the rest
 profile_set_labels <- comparison_profile_set_labels()
-names(profile_set_palette) <- unname(profile_set_labels)
+# colours by set ID, so a renamed or missing label cannot shift them
+profile_set_palette <- profile_set_label_palette(profile_set_labels)
 
 comparison_dir <- module_path(module_dir, "model_results", "featurization_comparison")
 figures_dir <- module_path(module_dir, "figures")
@@ -76,6 +77,10 @@ models_df <- read_parquet(performance_path) %>%
 shuffled_df <- read_shuffled_metrics(module_dir, names(profile_set_labels)) %>%
     filter(Metadata_features == "shuffled", Metadata_Biology_PatientTumor == "pooled") %>%
     keep_profile_sets()
+# the sets actually drawn, so a partial run shows in every caption
+drawn_profile_sets <- unique(c(
+    binary_df$Metadata_profile_set, models_df$Metadata_profile_set
+))
 shuffled_binary_df <- shuffled_df %>%
     filter(Metadata_model_type == "binary", Metadata_model_scope == "per_patient") %>%
     mutate(task_label = factor(unname(binary_task_labels[Metadata_task]), levels = unname(binary_task_labels))) %>%
@@ -268,6 +273,9 @@ treatment_heatmaps
 
 options(repr.plot.width = 14, repr.plot.height = 7)
 
+if (!"cellprofiler_sc_2D" %in% names(profile_set_labels)) {
+    stop("The 2D CellProfiler set is the reference of every pairing below")
+}
 two_d_label <- unname(profile_set_labels["cellprofiler_sc_2D"])
 paired_panel_labels <- c(
     binary = "Cytotoxic and MEKi models (per patient)",
@@ -301,7 +309,10 @@ unit_scores_df <- bind_rows(
 
 # pair every 3D set's score with the 2D (max projection) score for the same
 # unit; the other 2D projections are not 3D sets, so they are left out here
-three_d_labels <- unname(profile_set_labels)[startsWith(unname(profile_set_labels), "3D")]
+three_d_sets <- names(profile_set_labels)[
+    startsWith(profile_set_families[names(profile_set_labels)], "3D")
+]
+three_d_labels <- unname(profile_set_labels[three_d_sets])
 paired_2d_3d_df <- unit_scores_df %>%
     filter(profile_label %in% three_d_labels) %>%
     rename(profile_3d = profile_label, value_3d = value) %>%
@@ -380,7 +391,7 @@ save_plots_pdf(
     lapply(unname(c(
         binary_plots, model_plots, model_specificity_plots,
         target_heatmaps, treatment_heatmaps, paired_2d_3d_plots
-    )), add_provenance, size = 11),
+    )), add_provenance, size = 11, profile_sets = drawn_profile_sets),
     output_pdf_path,
     width = c(rep(c(14, 18, 18, 13, 13), each = 2), rep(14, length(paired_2d_3d_plots))),
     height = c(rep(c(9, 12, 12, 9, 14), each = 2), rep(10.5, length(paired_2d_3d_plots)))

@@ -48,6 +48,9 @@ print(f"Profile set: {PROFILE_SET}")
 
 paths = profile_set_paths(pathlib.Path(root_dir), PROFILE_SET, "mlp")
 split_idx_path = paths["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, paths["profiles"].resolve(strict=True)]
 model_dir = paths["trained_models"] / "binary"
 model_results_dir = paths["model_results"]
 model_results_dir.mkdir(parents=True, exist_ok=True)
@@ -83,7 +86,7 @@ print(
 search_dfs = []
 n_reused = 0
 for model in progress_bar(models, desc="Binary MLPs"):
-    if is_cached([model.path], inputs=[split_idx_path]):
+    if is_cached([model.path], inputs=cache_inputs):
         saved = load_model(model.path)
         n_reused += 1
     else:
@@ -118,6 +121,10 @@ print(
 # In[ ]:
 
 
+if not search_dfs:
+    raise ValueError(
+        "No binary models: check the profile set and the cell counts above"
+    )
 hparam_search_df = pd.concat(search_dfs, ignore_index=True)
 hparam_search_df.to_parquet(hparam_search_path, index=False)
 hparam_search_df[hparam_search_df["is_best"]].groupby(

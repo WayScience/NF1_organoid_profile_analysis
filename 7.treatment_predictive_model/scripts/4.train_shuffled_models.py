@@ -52,6 +52,9 @@ family_paths = {
     for family in MODEL_FAMILIES
 }
 split_idx_path = family_paths["mlp"]["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, family_paths["mlp"]["profiles"].resolve(strict=True)]
 
 N_SHUFFLES = 5
 SEED = 0
@@ -76,12 +79,13 @@ features, cells, _ = load_split_cells(
 counts = []
 for family, paths in family_paths.items():
     models = list_models(cells["train"], cells["test"], paths["trained_models"])
-    # a target with one treatment shares that treatment's model file
+    # a target with one treatment shares that treatment's model file; sharing a
+    # file means the same training cells, so either model gives the same shuffles
     models_by_path = {model.path: model for model in models}
     n_reused = 0
     for path, model in progress_bar(models_by_path.items(), desc=f"Shuffled {family}"):
         output_path = shuffled_path(model, paths["shuffled_models"])
-        if is_cached([output_path], inputs=[split_idx_path, path]):
+        if is_cached([output_path], inputs=[*cache_inputs, path]):
             n_reused += 1
             continue
         fit_df, y_fit = model.cells(cells["train"])

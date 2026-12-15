@@ -248,7 +248,12 @@ unique_df <- treatment_df %>%
     mutate(feature_text = feature_lines(Metadata_feature))
 # two rows of treatments, so that the feature names stay readable
 treatment_names <- levels(droplevels(unique_df$model_label))
-halves <- split(treatment_names, ceiling(seq_along(treatment_names) / (length(treatment_names) / 2)))
+if (length(treatment_names) == 0) {
+    stop("No treatment has a feature unique to one of its models")
+}
+halves <- split(
+    treatment_names, ceiling(seq_along(treatment_names) / max(length(treatment_names) / 2, 1))
+)
 unique_plot <- wrap_plots(lapply(seq_along(halves), function(i) {
     plot_unique_grid(
         filter(unique_df, model_label %in% halves[[i]]), "model_label",

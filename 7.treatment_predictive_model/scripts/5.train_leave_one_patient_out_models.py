@@ -55,6 +55,9 @@ family_paths = {
     for family in MODEL_FAMILIES
 }
 split_idx_path = family_paths["mlp"]["split_idx"].resolve(strict=True)
+# a model is stale when its split or its profiles changed: the split file
+# keeps its modification time when the stratification is unchanged
+cache_inputs = [split_idx_path, family_paths["mlp"]["profiles"].resolve(strict=True)]
 hparam_search_paths = {
     family: paths["model_results"] / f"{LEAVE_ONE_PATIENT_OUT}_hparam_search.parquet"
     for family, paths in family_paths.items()
@@ -83,12 +86,11 @@ for family, (tune, settings) in TUNERS.items():
     )
     search_dfs = []
     trained_paths = set()  # files written by this run (a target can share one)
+    searched_paths = set()  # files already recorded below, for the same reason
     n_reused = 0
     for model in progress_bar(models, desc=f"Leave one patient out, {family}"):
         fit_df, y_fit = model.fit_cells(cells["train"])
-        if model.path in trained_paths or is_cached(
-            [model.path], inputs=[split_idx_path]
-        ):
+        if model.path in trained_paths or is_cached([model.path], inputs=cache_inputs):
             saved = load_model(model.path)
             n_reused += 1
         else:
@@ -104,6 +106,11 @@ for family, (tune, settings) in TUNERS.items():
             saved = {"model": pipeline, "hparam_search": trials_df}
             save_model(saved, model.path)
             trained_paths.add(model.path)
+        if model.path in searched_paths:
+            # a target whose class is one treatment and dose shares that
+            # model's file; its search is recorded under the treatment's label
+            continue
+        searched_paths.add(model.path)
         search_dfs.append(
             saved["hparam_search"].assign(
                 Metadata_task=model.model.task,
@@ -113,6 +120,11 @@ for family, (tune, settings) in TUNERS.items():
                 n_train_tumors=fit_df[PATIENT_COL].nunique(),
                 **{HELD_OUT_COL: model.held_out},
             )
+        )
+    if not search_dfs:
+        raise ValueError(
+            f"No {family} models to leave a patient out of: a sparse profile set "
+            "can have too few cells in the other patients"
         )
     pd.concat(search_dfs, ignore_index=True).to_parquet(
         hparam_search_paths[family], index=False

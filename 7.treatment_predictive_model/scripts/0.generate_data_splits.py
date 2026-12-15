@@ -14,6 +14,7 @@ import pathlib
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 from notebook_init_utils import init_notebook
 from treatment_model_utils import (
     PROFILE_SETS,
@@ -49,15 +50,21 @@ STRATA_COL = "Metadata_patient_treatment_dose"
 EXCLUDED_PATIENTS = ["NF0037_T1_CQ1"]
 
 df = load_profiles(pathlib.Path(root_dir), PROFILE_SET)
+# the saved split holds index labels, and every step downstream reads them as
+# row positions in the profile file, so the two must be the same thing
+if not df.index.equals(pd.RangeIndex(len(df))):
+    raise ValueError("The profiles do not carry the profile file's row numbers")
 df = df[~df[PATIENT_COL].isin(EXCLUDED_PATIENTS)]
 # z-depth subsets of ZEDProfiler keep only cells in their z range
 df = filter_profile_rows(df, PROFILE_SET)
-df[STRATA_COL] = (
-    df[PATIENT_COL].astype(str)
-    + "_"
-    + df[TREATMENT_COL].astype(str)
-    + "_"
-    + df[DOSE_COL].astype(str)
+df = df.assign(
+    **{
+        STRATA_COL: df[PATIENT_COL].astype(str)
+        + "_"
+        + df[TREATMENT_COL].astype(str)
+        + "_"
+        + df[DOSE_COL].astype(str)
+    }
 )
 
 # Drop rows with missing values in the morphology feature columns, or in the
@@ -100,9 +107,25 @@ split_of_cell = pd.Series("train", index=df.index)
 # that set's split, so both are scored on exactly the same test cells
 split_from = PROFILE_SETS[PROFILE_SET].get("split_from")
 if split_from is not None:
-    ref_split_idx = pd.read_parquet(
-        profile_set_paths(pathlib.Path(root_dir), split_from)["split_idx"]
+    reference_paths = profile_set_paths(pathlib.Path(root_dir), split_from)
+    # the reused indices are row positions in the profile file, so the two
+    # files must hold the same cells in the same order
+    cell_key_cols = [
+        "Metadata_Experiment_WellFOV",
+        "Metadata_Location_Cell_CenterX",
+        "Metadata_Location_Cell_CenterY",
+        "Metadata_Location_Cell_CenterZ",
+    ]
+    set_keys, reference_keys = (
+        pq.read_table(path, columns=cell_key_cols).to_pandas()
+        for path in (paths["profiles"], reference_paths["profiles"])
     )
+    if not set_keys.equals(reference_keys):
+        raise ValueError(
+            f"{PROFILE_SET} and {split_from} do not hold the same cells in the "
+            "same order, so the split cannot be reused by row position"
+        )
+    ref_split_idx = pd.read_parquet(reference_paths["split_idx"])
     ref_split_of_cell = pd.concat(
         [
             pd.Series(split, index=ref_split_idx[f"{split}_idx"].dropna().astype(int))
@@ -119,6 +142,9 @@ if split_from is not None:
 else:
     for _, stratum_df in df.groupby(STRATA_COL):
         cells = rng.permutation(stratum_df.index.to_numpy())
+        # round() is half-to-even, so a stratum of 15 cells gives 4 test cells
+        # and one of 25 gives 8; changing this changes the saved split, and
+        # every model trained on it, so it stays as it is
         split_of_cell[cells[: round(TEST_FRAC * len(cells))]] = "test"
 
 train_df, test_df = (df[split_of_cell == split] for split in ("train", "test"))
@@ -166,7 +192,8 @@ split_cells_df = pd.concat(
 )
 count_cols = [PATIENT_COL, TREATMENT_COL, DOSE_COL, "Metadata_split"]
 split_counts_df = split_cells_df.groupby(count_cols).size().reset_index(name="n_cells")
-write_parquet_if_changed(split_counts_df, split_counts_file_path)
+if not write_parquet_if_changed(split_counts_df, split_counts_file_path):
+    print("Cell counts unchanged; the saved file is kept")
 split_counts_df.pivot_table(
     index=PATIENT_COL, columns="Metadata_split", values="n_cells", aggfunc="sum"
 )

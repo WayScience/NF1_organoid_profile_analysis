@@ -139,7 +139,8 @@ dropped_df = predictions_df.loc[n_scopes < 2, pair_cols].drop_duplicates()
 print(f"Dropping {len(dropped_df)} model and patient pairs with only one scope")
 predictions_df = predictions_df[n_scopes == 2]
 
-# both scopes must score the same cells
+# both scopes must score the same cells; the binary predictions carry no
+# cell_idx, so this compares counts, which equal counts do not prove
 cell_counts = predictions_df.pivot_table(
     index=[*pair_cols, "Metadata_split"],
     columns="Metadata_model_scope",
