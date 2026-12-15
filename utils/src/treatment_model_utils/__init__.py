@@ -1,8 +1,29 @@
+from .binary_models import (
+    BINARY_TASKS,
+    BinaryModel,
+    list_binary_models,
+    list_models,
+    shuffled_path,
+)
 from .caching import (
     FORCE_RERUN_ENV_VAR,
     force_rerun,
     is_cached,
     write_parquet_if_changed,
+)
+from .elastic_net import (
+    ELASTIC_NET_HPARAMS,
+    ElasticNetClassifier,
+    build_elastic_net_pipeline,
+    tune_elastic_net,
+)
+from .feature_names import EMBEDDING_TYPES, describe_features
+from .leave_one_patient_out import (
+    HELD_OUT_COL,
+    LEAVE_ONE_PATIENT_OUT,
+    LeaveOnePatientOutModel,
+    list_leave_one_patient_out_models,
+    patient_of,
 )
 from .mlp import (
     MLP_HPARAMS,
@@ -11,7 +32,7 @@ from .mlp import (
     get_device,
     tune_mlp,
 )
-from .model_io import load_model, save_model
+from .model_io import load_model, load_shuffled_models, save_model, save_shuffled_models
 from .one_vs_dmso import (
     ALL_PATIENTS,
     CALLED_COL,
@@ -32,30 +53,41 @@ from .one_vs_dmso import (
     treatment_dose,
 )
 from .profile_sets import (
+    DEFAULT_MODEL_FAMILY,
     DEFAULT_PROFILE_SET,
+    MODEL_FAMILIES,
     ORGANOID_COL,
     PROFILE_SETS,
     WELL_COL,
     cv_groups,
     filter_profile_rows,
+    get_model_family,
     get_profile_set,
     load_profiles,
+    load_split_cells,
     module_subdir,
     profile_set_paths,
     profile_source,
 )
 from .scoring import SCORE_COLS, SCORES, binary_scores
-from .shuffling import permute_features, shuffled_model_probabilities
+from .shuffling import fit_shuffled_models, permute_features
 
 __all__ = [
     "ALL_PATIENTS",
+    "BINARY_TASKS",
     "CALLED_COL",
     "CONTROL",
+    "DEFAULT_MODEL_FAMILY",
     "DEFAULT_PROFILE_SET",
+    "ELASTIC_NET_HPARAMS",
+    "EMBEDDING_TYPES",
     "FORCE_RERUN_ENV_VAR",
+    "HELD_OUT_COL",
+    "LEAVE_ONE_PATIENT_OUT",
     "MIN_TEST_CELLS",
     "MLP_HPARAMS",
     "MODEL_COLS",
+    "MODEL_FAMILIES",
     "MODEL_SCORES",
     "MODEL_SCORE_COLS",
     "ONE_VS_DMSO_TASKS",
@@ -65,31 +97,46 @@ __all__ = [
     "SCORES",
     "SCORE_COLS",
     "WELL_COL",
+    "BinaryModel",
+    "ElasticNetClassifier",
+    "LeaveOnePatientOutModel",
     "OneVsDmsoModel",
     "TorchMLPClassifier",
     "binary_scores",
+    "build_elastic_net_pipeline",
     "build_mlp_pipeline",
     "cv_groups",
+    "describe_features",
     "ensemble_calls",
     "filter_profile_rows",
+    "fit_shuffled_models",
     "force_rerun",
     "get_device",
+    "get_model_family",
     "get_profile_set",
     "is_cached",
+    "list_binary_models",
+    "list_leave_one_patient_out_models",
+    "list_models",
     "list_one_vs_dmso_models",
     "load_model",
     "load_profiles",
+    "load_shuffled_models",
+    "load_split_cells",
     "model_performance",
     "model_scores",
     "module_subdir",
     "one_vs_dmso_cells",
+    "patient_of",
     "permute_features",
     "positive_class",
     "profile_set_paths",
     "profile_source",
     "save_model",
-    "shuffled_model_probabilities",
+    "save_shuffled_models",
+    "shuffled_path",
     "treatment_dose",
+    "tune_elastic_net",
     "tune_mlp",
     "write_parquet_if_changed",
 ]

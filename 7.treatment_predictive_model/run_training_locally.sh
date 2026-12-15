@@ -1,8 +1,12 @@
 #!/bin/bash
 # Train, evaluate and plot every model of 7.treatment_predictive_model.
 #
+# All models of every profile set are trained first (steps 0-4 and 29). Testing
+# and plotting (all other steps) start only if every training step succeeded.
+#
 # Full retraining takes many hours on the GPU. Run it detached so it survives
 # closing the terminal, with a log (from the git root):
+#   mkdir -p 7.treatment_predictive_model/logs
 #   nohup bash 7.treatment_predictive_model/run_training_locally.sh \
 #       > 7.treatment_predictive_model/logs/run_training.log 2>&1 &
 # Run a subset of profile sets with e.g.
@@ -29,11 +33,11 @@ uv run jupyter nbconvert --to=script \
     --FilesWriter.build_directory="$module_dir/scripts/" \
     "$module_dir"/notebooks/*.ipynb
 
-# Every classifier is a scikit-learn Pipeline with one TorchMLPClassifier
-# step - a multilayer perceptron trained in PyTorch on the GPU, with no feature
-# scaling (profiles are already normalized). Its architecture and training
-# hyperparameters are tuned with Optuna (TPE + median pruning, early stopping)
-# on random-cell CV of the train cells (utils/src/treatment_model_utils/mlp.py).
+# Model families: every classifier exists as an MLP (PyTorch, tuned with Optuna;
+# utils/src/treatment_model_utils/mlp.py) and as an elastic net (logistic
+# regression with an L1 + L2 penalty, also solved in PyTorch on the GPU;
+# elastic_net.py), trained on the same cells with the same random-cell CV
+# folds. The elastic nets give the feature importances (14, 15).
 #
 # Split: every model uses single-cell profiles (none are aggregated) and one
 # random 70/30 train/test split per profile set, stratified by patient +
@@ -43,7 +47,8 @@ uv run jupyter nbconvert --to=script \
 # Caching: train steps reuse a saved model that is newer than its data split,
 # and evaluate/infer steps reuse saved predictions that are newer than their
 # models (see utils/src/treatment_model_utils/caching.py). Run with
-# TREATMENT_MODEL_FORCE_RERUN=1 to retrain and rescore everything.
+# TREATMENT_MODEL_FORCE_RERUN=1 to retrain and rescore everything, e.g. after
+# the profile files change.
 #
 # Profile (featurization) sets: every per-set step runs once per set (see
 # utils/src/treatment_model_utils/profile_sets.py). Figure 5 and its
@@ -53,64 +58,124 @@ uv run jupyter nbconvert --to=script \
 # sammed_nucleocentric_3D reuses the morphem_nucleocentric_3D split, so each
 # must run after the set it reuses. The three cellprofiler_sc_2D* sets are the
 # max-projection, middle-slice and middle-n-slice 2D projections.
-default_profile_sets="zedprofiler_sc_3D zedprofiler_sc_3D_z_lt25 zedprofiler_sc_3D_z_ge25
+default_profile_sets="zedprofiler_sc_3D
+    zedprofiler_sc_3D_z_lt25 zedprofiler_sc_3D_z_ge25
     zedprofiler_sc_3D_norm sammed_sc_3D morphem_nucleocentric_3D
     sammed_nucleocentric_3D cellprofiler_sc_2D cellprofiler_sc_2D_middle_slice
     cellprofiler_sc_2D_middle_n_slice"
-# (an unquoted command substitution word-splits in both bash and zsh)
-profile_sets=($(echo "${TREATMENT_MODEL_PROFILE_SETS:-$default_profile_sets}"))
+# the loop splits the list on whitespace in both bash and zsh
+profile_sets=()
+for profile_set in $(printf "%s" "${TREATMENT_MODEL_PROFILE_SETS:-$default_profile_sets}"); do
+    profile_sets+=("$profile_set")
+done
+model_families=(mlp elastic_net)
 
-# per-profile-set steps, in pipeline order
-per_set_steps=(
+# training: never loads the features of a test cell
+train_steps=(
     0.generate_data_splits.py
-    # per-patient binary models: cytotoxic and MEKi vs. DMSO
-    1.train_binary_mlp_control.py
-    2.evaluate_binary_mlp_control.py
-    3.plot_binary_mlp_control_performance.r
-    4.infer_binary_mlp_control.py
-    5.plot_binary_mlp_control_inference.r
-    # one model per treatment + dose and per target vs. DMSO, per patient and
-    # across patients, each tested on every other treatment
-    6.train_one_vs_dmso_models.py
-    7.evaluate_one_vs_dmso_models.py
-    8.plot_one_vs_dmso_models.r
-    # per-patient vs. all-patient models: 9 trains the all-patient cytotoxic and
-    # MEKi models, 10 scores both scopes on the same test cells
-    9.train_scope_comparison_models.py
-    10.compile_scope_comparison.py
-    11.plot_scope_comparison.r
-    # every model above refit on shuffled features (baselines drawn by 15, 17, 20)
-    12.train_shuffled_models.py
+    # cytotoxic and MEKi vs. DMSO, per patient and across patients
+    1.train_binary_mlp_models.py
+    # one model per treatment + dose and per target vs. DMSO, both scopes
+    2.train_one_vs_dmso_mlp_models.py
+    # the elastic net counterpart of every model above
+    3.train_elastic_net_models.py
+    # every model above refit on shuffled features
+    4.train_shuffled_models.py
+    # every all-patient model without one patient, for each patient
+    29.train_leave_one_patient_out_models.py
 )
 
+# testing and plotting, for each model family
+test_steps=(
+    5.evaluate_binary_models.py
+    6.plot_binary_model_performance.r
+    7.infer_binary_models.py
+    8.plot_binary_model_inference.r
+    # each one-vs-DMSO model is tested on every treatment
+    9.evaluate_one_vs_dmso_models.py
+    10.plot_one_vs_dmso_models.r
+    # per-patient vs. all-patient models
+    11.compile_scope_comparison.py
+    12.plot_scope_comparison.r
+    # shuffled-feature baselines (drawn by 18, 20, 23, 25)
+    13.evaluate_shuffled_models.py
+    # all-patient models on patients they never saw
+    30.evaluate_leave_one_patient_out.py
+    31.plot_leave_one_patient_out.r
+)
+
+failed_steps=()
+
 run_step() {
-    echo "[$(date '+%F %T')][${TREATMENT_MODEL_PROFILE_SET:-all sets}] $1"
+    local label="[${TREATMENT_MODEL_PROFILE_SET:-all sets}${TREATMENT_MODEL_FAMILY:+, $TREATMENT_MODEL_FAMILY}] $1"
+    echo "[$(date '+%F %T')]$label"
     case "$1" in
         *.py) uv run python "$module_dir/scripts/$1" ;;
         *.r) uvr run "$module_dir/scripts/$1" ;;
-    esac
+    esac || {
+        echo "FAILED: $label"
+        failed_steps+=("$label")
+    }
 }
 
+report_failures() {
+    if [ "${#failed_steps[@]}" -gt 0 ]; then
+        echo "${#failed_steps[@]} step(s) failed:"
+        printf '  %s\n' "${failed_steps[@]}"
+        exit 1
+    fi
+}
+
+# ---- training ----
 for profile_set in "${profile_sets[@]}"; do
     export TREATMENT_MODEL_PROFILE_SET="$profile_set"
-    for step in "${per_set_steps[@]}"; do
+    for step in "${train_steps[@]}"; do
         run_step "$step"
     done
-    # single-cell crops for the Figure 5 panel (needs the image data mount)
-    if [ "$profile_set" = zedprofiler_sc_3D ]; then
-        run_step 13.extract_moa_single_cell_crops.py
-    fi
-    # Figure 5 layout for this profile set (3D ZEDProfiler = Figure 5 itself)
-    run_step 14.assembled_figure.r
+done
+if [ "${#failed_steps[@]}" -gt 0 ]; then
+    echo "Testing not started: training is incomplete."
+fi
+report_failures
+
+# ---- testing and plotting, per profile set ----
+for profile_set in "${profile_sets[@]}"; do
+    export TREATMENT_MODEL_PROFILE_SET="$profile_set"
+    for family in "${model_families[@]}"; do
+        export TREATMENT_MODEL_FAMILY="$family"
+        for step in "${test_steps[@]}"; do
+            run_step "$step"
+        done
+        if [ "$family" = elastic_net ]; then
+            run_step 14.calculate_feature_importances.py
+            run_step 15.plot_feature_importances.r
+            # features shared by patients / treatments, or unique to one model
+            run_step 26.calculate_feature_importance_sharing.py
+            run_step 27.plot_feature_importance_sharing.r
+            # clustered heatmap of every feature x patient x treatment
+            run_step 28.plot_feature_importance_heatmap.r
+        fi
+        # single-cell crops for the Figure 5 panel (needs the image data mount)
+        if [ "$profile_set" = zedprofiler_sc_3D ] && [ "$family" = mlp ]; then
+            run_step 16.extract_moa_single_cell_crops.py
+        fi
+        # Figure 5 layout for these models (3D ZEDProfiler MLPs = Figure 5 itself)
+        run_step 17.assembled_figure.r
+    done
+    unset TREATMENT_MODEL_FAMILY
 done
 unset TREATMENT_MODEL_PROFILE_SET
 
-# figures that read several profile sets
-run_step 15.supplemental_performance_figure.r
-run_step 16.compile_featurization_comparison.py
-run_step 17.plot_featurization_comparison.r
-run_step 18.compile_profile_set_model_comparison.py
-run_step 19.plot_profile_set_model_comparison.r
-run_step 20.plot_shuffled_models.r
+# ---- figures that read several profile sets (MLPs unless noted) ----
+run_step 18.supplemental_performance_figure.r
+run_step 19.compile_featurization_comparison.py
+run_step 20.plot_featurization_comparison.r
+run_step 21.compile_profile_set_model_comparison.py
+run_step 22.plot_profile_set_model_comparison.r
+# both families
+run_step 23.plot_shuffled_models.r
+run_step 24.compile_model_family_comparison.py
+run_step 25.plot_model_family_comparison.r
 
+report_failures
 echo "7.treatment_predictive_model pipeline complete."

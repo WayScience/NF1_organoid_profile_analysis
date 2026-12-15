@@ -1,7 +1,7 @@
 # Shared ggplot builders for the 7.treatment_predictive_model plots.
 #
-# The per-model diagnostic notebooks (3, 5, 8, 11) and the assembled figures
-# (14 = main Figure 5, 15 = supplemental) all draw their panels with these
+# The per-model diagnostic notebooks (6, 8, 10, 12, 15) and the assembled figures
+# (17 = main Figure 5, 18 = supplemental) all draw their panels with these
 # functions, so a panel looks identical wherever it appears and the assembled
 # figures are rebuilt from the saved parquet results rather than from
 # pre-rendered images.
@@ -76,14 +76,19 @@ profile_source_labels <- c(
     cellprofiler_sc_2D_middle_n_slice = "2D middle_n_slice sc_fs"
 )
 
+# Model families - keep in sync with MODEL_FAMILIES in
+# utils/src/treatment_model_utils/profile_sets.py
+model_family_labels <- c(mlp = "MLP", elastic_net = "Elastic net")
+model_family_palette <- c("MLP" = "#5E3C99", "Elastic net" = "#E66101")
+
 comparison_profile_set_labels <- function() {
     #' profile_set_labels for figures comparing profile sets (all share one design).
     profile_set_labels
 }
 
-provenance_label <- function(profile_set = NULL, split_label = NULL) {
-    #' Which profiles and which split design a figure was made from. Leave
-    #' profile_set NULL for figures that compare several profile sets.
+provenance_label <- function(profile_set = NULL, split_label = NULL, family = NULL) {
+    #' Which profiles, model family and split design a figure was made from.
+    #' Leave profile_set / family NULL for figures that compare several.
     profiles <- if (is.null(profile_set)) {
         "single-cell normalized profiles of each profile set"
     } else {
@@ -92,12 +97,13 @@ provenance_label <- function(profile_set = NULL, split_label = NULL) {
     if (is.null(split_label)) {
         split_label <- split_design_label
     }
-    sprintf("Profiles: %s (not aggregated)  |  Split: %s", profiles, split_label)
+    label <- sprintf("Profiles: %s (not aggregated)  |  Split: %s", profiles, split_label)
+    if (is.null(family)) label else paste0("Models: ", model_family_labels[[family]], "  |  ", label)
 }
 
-add_provenance <- function(plot, profile_set = NULL, size = 14, split_label = NULL) {
+add_provenance <- function(plot, profile_set = NULL, size = 14, split_label = NULL, family = NULL) {
     #' Stamp provenance_label() on a ggplot or patchwork figure as its caption.
-    caption <- provenance_label(profile_set, split_label)
+    caption <- provenance_label(profile_set, split_label, family)
     caption_theme <- theme(plot.caption = element_text(size = size, face = "bold", hjust = 1))
     if (inherits(plot, "patchwork")) {
         # wrap first, so the figure keeps its own title and annotation theme
@@ -211,18 +217,20 @@ plot_split_counts <- function(split_counts_df, base_size = 18, title = "Train / 
 # Training curves
 # ----------------------------------------------------------------------
 plot_hparam_search <- function(trials_df, title, facet_col = NULL, base_size = 16, y_lab = "Score") {
-    #' Optuna hyperparameter search: each completed trial's mean train and
-    #' grouped CV score against its weight decay, with the best trial
-    #' circled. Pruned trials (stopped early by Optuna) have no score and are
-    #' dropped. A train - CV gap that widens at small weight decay is the MLP
-    #' overfitting.
+    #' Hyperparameter search: each setting's mean train and CV score against
+    #' its regularization strength (weight decay of an MLP, alpha of an
+    #' elastic net), with the chosen setting circled. Pruned Optuna trials
+    #' (stopped early) have no score and are dropped. A train - CV gap that
+    #' widens at weak regularization is overfitting.
+    strength <- if ("alpha" %in% names(trials_df)) "alpha" else "weight_decay"
+    strength_label <- c(alpha = "Penalty strength (alpha)", weight_decay = "Weight decay")[[strength]]
     trials_df <- filter(trials_df, state == "COMPLETE")
     plot_df <- bind_rows(
         trials_df %>% mutate(split = "train", score = mean_train_score),
         trials_df %>% mutate(split = "cv", score = mean_cv_score)
     )
     p <- (
-        ggplot(plot_df, aes(x = weight_decay, y = score, colour = split))
+        ggplot(plot_df, aes(x = .data[[strength]], y = score, colour = split))
         + geom_point(size = 1.8, alpha = 0.7)
         + geom_point(
             data = filter(plot_df, is_best, split == "cv"),
@@ -230,7 +238,7 @@ plot_hparam_search <- function(trials_df, title, facet_col = NULL, base_size = 1
         )
         + scale_x_log10(labels = scales::label_log())
         + scale_colour_manual(values = cv_score_palette, labels = cv_score_labels, name = NULL)
-        + labs(x = "Weight decay", y = y_lab, title = title)
+        + labs(x = strength_label, y = y_lab, title = title)
         + theme_manuscript(base_size = base_size)
         + theme(legend.position = "bottom")
     )
@@ -321,7 +329,7 @@ plot_confusion_matrix <- function(
 score_labels <- c(average_precision = "PR AUC", f1 = "F1")
 # The treatment and target one-vs-DMSO models are many binary models, so they
 # are scored as a group and by their own probability instead
-# (7.evaluate_one_vs_dmso_models; utils/src/treatment_model_utils/one_vs_dmso.py):
+# (9.evaluate_one_vs_dmso_models; utils/src/treatment_model_utils/one_vs_dmso.py):
 # p_predicted is the share of a class's cells that the task's models together
 # call that class; mean_probability is the model's mean probability of its class.
 model_score_labels <- c(p_predicted = "P(predicted as class)", mean_probability = "Mean P(class)")
@@ -329,7 +337,7 @@ all_score_labels <- c(score_labels, model_score_labels)
 model_score_notes <- c(
     p_predicted = paste(
         "P(predicted as class): share of the cells that all models of the task together call",
-        "the model's class (highest probability, at least 0.5; otherwise DMSO)"
+        "the model's class (highest probability, above 0.5; otherwise DMSO)"
     ),
     mean_probability = "Mean P(class): the model's own mean probability of its class"
 )
@@ -431,7 +439,7 @@ plot_binary_patient_metrics <- function(summary_df, metric = "average_precision"
 }
 
 control_treatments <- c("DMSO", "Digoxin", "Staurosporine")
-# the MEK1/2 inhibitors of the binary `meki` task (1.train_binary_mlp_control)
+# the MEK1/2 inhibitors of the binary `meki` task (1.train_binary_mlp_models)
 meki_treatments <- c("Binimetinib", "Mirdametinib", "Selumetinib", "Trametinib")
 treatment_group_levels <- c("Controls", "MEKi", "Other treatments")
 
@@ -598,7 +606,7 @@ plot_cross_test_heatmap <- function(
     patient = "pooled", base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
     #' Every model (rows) tested on every treatment (columns), from
-    #' 7.evaluate_one_vs_dmso_models: a name of model_score_labels on the
+    #' 9.evaluate_one_vs_dmso_models: a name of model_score_labels on the
     #' tested treatment's cells. With p_predicted, a row is how often each
     #' treatment is called the model's class. Black outlines mark the
     #' treatments a model was trained on. Grey: too few shared cells for a
@@ -645,6 +653,44 @@ plot_cross_test_heatmap <- function(
             strip.text = element_text(face = "bold"), strip.clip = "off",
             panel.spacing.x = unit(0.25, "in")
         )
+    )
+}
+
+plot_target_confusion <- function(
+    confusion_df, scope = "all_patients", base_size = 16, label_size = base_size / 4.5, title = NULL
+) {
+    #' True target (rows) against the target the target models together call
+    #' each test cell (columns), from 9.evaluate_one_vs_dmso_models. Rows add
+    #' up to 1; the diagonal (black outline) is each target's
+    #' P(predicted as class). Same fill scale as the other score heatmaps.
+    class_levels <- c("DMSO", model_levels(setdiff(confusion_df$Metadata_true, "DMSO"), "target"))
+    plot_df <- confusion_df %>%
+        filter(Metadata_model_scope == scope) %>%
+        mutate(
+            true_label = factor(pretty_target(Metadata_true), levels = class_levels),
+            called_label = factor(pretty_target(Metadata_called), levels = class_levels)
+        ) %>%
+        arrange(true_label) %>%
+        mutate(row_label = paste0(true_label, " (n = ", n_true_cells, ")")) %>%
+        mutate(row_label = factor(row_label, levels = rev(unique(row_label))))
+    (
+        ggplot(plot_df, aes(x = called_label, y = row_label, fill = fraction))
+        + geom_tile(colour = "white", linewidth = 0.4)
+        + geom_tile(
+            data = filter(plot_df, Metadata_true == Metadata_called),
+            fill = NA, colour = "black", linewidth = 1, width = 0.94, height = 0.94
+        )
+        + geom_text(
+            aes(label = sub("^0", "", sprintf("%.2f", fraction)), colour = score_text_colour(fraction)),
+            size = label_size
+        )
+        + scale_fill_score(
+            name = "Share of\nthe true\ntarget's\ncells\n", guide = guide_colourbar(barheight = unit(2.2, "in"))
+        )
+        + scale_colour_identity()
+        + labs(x = "Called target", y = "True target", title = title)
+        + theme_manuscript(base_size = base_size, x_text = "angled")
+        + theme(panel.grid = element_blank(), plot.subtitle = element_text(size = base_size * 0.8))
     )
 }
 
@@ -771,7 +817,7 @@ channel_colours <- c(DNA = "#00A6D6", ER = "#00A651", AGP = "#CC00CC", Mito = "#
 
 plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um = 10) {
     #' Montage of correct and incorrect single-cell predictions, from the long
-    #' pixel table written by 13.extract_moa_single_cell_crops (one row per
+    #' pixel table written by 16.extract_moa_single_cell_crops (one row per
     #' pixel; the colour column is already composited): one column per true
     #' target/MOA class, ordered from the most to the least accurate class
     #' (left to right), correct examples above incorrect ones. Every crop has
@@ -863,17 +909,97 @@ plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um =
     )
 }
 
-read_shuffled_metrics <- function(module_dir, profile_sets) {
-    #' Test scores of every real model and its shuffled-feature versions
-    #' (12.train_shuffled_models), for the given profile sets. Sets that have
-    #' not been run yet are reported and left out.
+read_shuffled_metrics <- function(module_dir, profile_sets, family = "mlp") {
+    #' Test scores of every real model of a family and its shuffled-feature
+    #' versions (13.evaluate_shuffled_models), for the given profile sets.
+    #' Sets that have not been run yet are reported and left out.
     paths <- setNames(
-        file.path(module_path(module_dir, "model_results"), profile_sets, "shuffled_model_metrics.parquet"),
+        file.path(module_path(module_dir, "model_results"), profile_sets, family, "shuffled_model_metrics.parquet"),
         profile_sets
     )
     missing <- profile_sets[!file.exists(paths)]
     if (length(missing) > 0) {
-        message("No shuffled models yet for: ", paste(missing, collapse = ", "))
+        message("No scored ", model_family_labels[[family]], " models yet for: ", paste(missing, collapse = ", "))
     }
     dplyr::bind_rows(lapply(unname(paths[file.exists(paths)]), arrow::read_parquet))
+}
+
+# ----------------------------------------------------------------------
+# Elastic net feature importances
+# ----------------------------------------------------------------------
+# colours of the 3D and 2D feature types (2D names are mapped onto the 3D
+# ones in utils/src/treatment_model_utils/feature_names.py)
+importance_type_palette <- c(
+    feature_type_palette,
+    RadialDistribution = feature_type_palette_2D[["RadialDistribution"]],
+    Children = "#999999", SAMMed3D = "#4D4D4D", CHAMMI75 = "#4D4D4D"
+)
+
+pretty_feature <- function(feature) {
+    #' Feature name with spaces, so it wraps and reads as words.
+    gsub("_", " ", as.character(feature))
+}
+
+plot_top_features <- function(importances_df, top_n = 25, base_size = 16, title = NULL) {
+    #' Coefficients of one model's most important features, coloured by
+    #' feature type. Open circles: the coefficients' sign did not hold in
+    #' every CV fold. Dashed lines: the mean largest |coefficient| of the same
+    #' model refit on shuffled features.
+    top_df <- importances_df %>%
+        filter(!is.na(rank), rank <= top_n) %>%
+        mutate(
+            feature_label = reorder(pretty_feature(Metadata_feature), coefficient),
+            stable = fold_agreement == 1
+        )
+    noise <- unique(top_df$shuffled_max_importance)
+    (
+        ggplot(top_df, aes(x = coefficient, y = feature_label, colour = Metadata_feature_type))
+        + geom_vline(xintercept = 0, colour = "grey40")
+        + geom_vline(xintercept = c(-noise, noise), linetype = "dashed", colour = "grey50")
+        + geom_segment(aes(xend = 0, yend = feature_label), linewidth = 1)
+        + geom_point(aes(shape = stable), size = 4, fill = "white", stroke = 1.3)
+        + scale_shape_manual(
+            values = c(`TRUE` = 19, `FALSE` = 21), breaks = c(TRUE, FALSE), drop = FALSE,
+            labels = c("Same sign in every CV fold", "Not in every fold"), name = NULL
+        )
+        + scale_colour_manual(values = importance_type_palette, name = NULL)
+        + labs(x = "Coefficient (log-odds of treated per SD)", y = NULL, title = title)
+        + theme_manuscript(base_size = base_size)
+        + theme(
+            legend.position = "bottom", legend.box = "vertical",
+            plot.title.position = "plot", plot.subtitle = element_text(size = base_size * 0.8)
+        )
+    )
+}
+
+plot_importance_heatmap <- function(importances_df, features, x_col, x_lab, base_size = 16, title = NULL) {
+    #' Coefficients of a list of features (rows, in the given order) in many
+    #' models (columns, the factor x_col), relative to the largest
+    #' |coefficient| of each model: weakly penalized models have much larger
+    #' coefficients and would hide the others. White: not selected.
+    plot_df <- importances_df %>%
+        group_by(.data[[x_col]]) %>%
+        mutate(coefficient = coefficient / max(importance)) %>%
+        ungroup() %>%
+        filter(Metadata_feature %in% features) %>%
+        mutate(
+            feature_label = factor(pretty_feature(Metadata_feature), levels = rev(pretty_feature(features))),
+            coefficient = if_else(is.nan(coefficient) | coefficient == 0, NA_real_, coefficient)
+        )
+    (
+        ggplot(plot_df, aes(x = .data[[x_col]], y = feature_label, fill = coefficient))
+        + geom_tile(colour = "grey92", linewidth = 0.3)
+        + scale_fill_gradient2(
+            low = direction_palette[["down"]], mid = "grey97", high = direction_palette[["up"]],
+            limits = c(-1, 1), na.value = "white", name = "Coefficient\n/ largest of\nthe model\n",
+            guide = guide_colourbar(barheight = unit(2.2, "in"))
+        )
+        + labs(x = x_lab, y = NULL, title = title)
+        + theme_manuscript(base_size = base_size, x_text = "angled")
+        + theme(
+            panel.grid = element_blank(), axis.text.y = element_text(size = base_size * 0.75),
+            plot.title.position = "plot", plot.subtitle = element_text(size = base_size * 0.8),
+            strip.text = element_text(face = "bold")
+        )
+    )
 }

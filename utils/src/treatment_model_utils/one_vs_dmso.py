@@ -20,7 +20,7 @@ together, as one multiclass classifier, and by its own probability:
 
 - ``p_predicted``: the share of a group of cells that the task's models call
   the model's class. A cell is called the class whose model gives it the
-  highest probability, or DMSO if no model reaches ``THRESHOLD``. Each cell is
+  highest probability, or DMSO if no model exceeds ``THRESHOLD``. Each cell is
   called by the models that scored it: the all-patient models, or its own
   patient's models. The models are calibrated separately, and a drug's two
   doses compete with each other. No-skill level: the share of every cell the
@@ -82,6 +82,7 @@ class OneVsDmsoModel:
     scope: str
     patient: str | None
     path: pathlib.Path
+    model_type: str = "one_vs_dmso"
 
     def in_scope(self, df: pd.DataFrame) -> pd.DataFrame:
         """Every cell the model may be tested on (its patient, or all)."""
@@ -158,8 +159,9 @@ def ensemble_calls(
 
     ``predictions`` has one row per model and cell (columns ``MODEL_COLS``,
     ``cell_idx`` and ``probability``). A cell is called the label of the model
-    with the highest probability, or ``CONTROL`` if no model reaches
-    ``THRESHOLD``. ``group_cols`` are extra columns that separate sets of
+    with the highest probability, or ``CONTROL`` if no model gives more than
+    ``THRESHOLD``. An elastic net without any feature gives every cell exactly
+    ``THRESHOLD`` and so calls none. ``group_cols`` are extra columns that separate sets of
     models, e.g. a shuffle number. Returns the call of each row, aligned with
     ``predictions``.
     """
@@ -178,7 +180,7 @@ def ensemble_calls(
     calls = best[keys].assign(
         **{
             CALLED_COL: best["Metadata_model"]
-            .where(best["probability"] >= THRESHOLD, CONTROL)
+            .where(best["probability"] > THRESHOLD, CONTROL)
             .to_numpy()
         }
     )

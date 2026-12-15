@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# This notebook generates the single-cell train/test split shared by every classifier in this module: the cytotoxic and MEKi vs. DMSO classifiers (`1.train_binary_mlp_control.ipynb`, `9.train_scope_comparison_models.ipynb`) and the one-vs-DMSO classifiers of every treatment and target (`6.train_one_vs_dmso_models.ipynb`).
+# This notebook generates the single-cell train/test split shared by every classifier in this module: the MLPs (`1.train_binary_mlp_models.ipynb`, `2.train_one_vs_dmso_mlp_models.ipynb`), the elastic nets (`3.train_elastic_net_models.ipynb`) and the shuffled-feature models (`4.train_shuffled_models.ipynb`).
 #
 # It runs on one profile (featurization) set at a time - 3D ZEDProfiler, 3D SAM-Med3D (single-cell or nucleocentric), 3D MorphEm, 2D CellProfiler (max projection, middle slice or middle n slices), or one of two depth subsets of 3D ZEDProfiler (cells whose centroid is in the first 25 z slices, or in slice 25 and deeper) - chosen with the `TREATMENT_MODEL_PROFILE_SET` environment variable (default: 3D ZEDProfiler, the Figure 5 profiles; `run_training_locally.sh` runs all of them). Each set gets its own split, since each set contains a different collection of cells. Features encoding an object's location (image coordinates, bounding-box corners, intensity-weighted centers), object IDs, and neighbor relationships are dropped when a set is loaded (`treatment_model_utils.load_profiles`), so models learn from morphology only - this only affects the 2D CellProfiler set.
 #
-# **Split.** Every model uses single-cell profiles (none are aggregated) and one random split: within every patient + treatment + dose stratum, 30% of the cells go to test and 70% to train. No well or organoid is held out, so cells of one well are on both sides: test scores measure how well a model recognizes treatments in cells from wells it trained on, **not** generalization to new wells. There is no separate validation set: hyperparameters are tuned by random-cell cross-validation on the train cells (`treatment_model_utils.tune_mlp`), and the test cells are only used for the final score. `NF0037_T1_CQ1` is a re-imaged QC replicate of `NF0037_T1` - the same physical cells imaged twice - so it is excluded: keeping it would put copies of the same cells in both train and test.
+# **Split.** Every model uses single-cell profiles (none are aggregated) and one random split: within every patient + treatment + dose stratum, 30% of the cells go to test and 70% to train. No well or organoid is held out, so cells of one well are on both sides: test scores measure how well a model recognizes treatments in cells from wells it trained on, **not** generalization to new wells. There is no separate validation set: hyperparameters are tuned by random-cell cross-validation on the train cells (`treatment_model_utils.tune_mlp`, `tune_elastic_net`), and the test cells are only used for the final score. `NF0037_T1_CQ1` is a re-imaged QC replicate of `NF0037_T1` - the same physical cells imaged twice - so it is excluded: keeping it would put copies of the same cells in both train and test.
 
-# In[1]:
+# In[ ]:
 
 
 import pathlib
@@ -27,7 +27,7 @@ from treatment_model_utils import (
 root_dir, in_notebook = init_notebook()
 
 
-# In[2]:
+# In[ ]:
 
 
 PROFILE_SET = get_profile_set()
@@ -39,7 +39,7 @@ split_idx_file_path = paths["split_idx"]
 split_counts_file_path = paths["split_counts"]
 
 
-# In[3]:
+# In[ ]:
 
 
 PATIENT_COL = "Metadata_Biology_PatientTumor"
@@ -89,7 +89,7 @@ print(f"{len(df)} cells across {df[PATIENT_COL].nunique()} patients")
 #
 # A profile set with a `split_from` entry (e.g. `zedprofiler_sc_3D_norm`, the same cells before feature selection) reuses that set's split instead, so the two are scored on exactly the same test cells; cells it drops for missing values are left out.
 
-# In[4]:
+# In[ ]:
 
 
 TEST_FRAC = 0.3
@@ -140,7 +140,7 @@ if sum(len(idx) for idx in split_idx.values()) != len(df):
     raise ValueError("The train and test sets do not add up to the full dataframe.")
 
 
-# In[5]:
+# In[ ]:
 
 
 split_idx_df = pd.DataFrame(
@@ -155,7 +155,7 @@ if not write_parquet_if_changed(split_idx_df, split_idx_file_path):
 # ## Cells per split
 # Counts per patient x treatment x dose x split, for plotting the split itself.
 
-# In[6]:
+# In[ ]:
 
 
 split_cells_df = pd.concat(

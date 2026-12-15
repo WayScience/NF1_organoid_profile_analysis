@@ -10,15 +10,23 @@ Only the cells passed in are permuted among themselves. Passing exactly one
 model's training cells therefore shuffles within the patient for a per-patient
 model, across patients for an all-patient model, and only among the compared
 treatments for a one-vs-DMSO model.
+
+``fit_shuffled_models`` trains the baselines of one real model; they are saved
+with ``model_io.save_shuffled_models`` and scored later, like the real models.
 """
+
+from dataclasses import dataclass
 
 import numpy as np
 import torch
+from sklearn.base import clone
 
+from .elastic_net import ElasticNetClassifier
 from .mlp import (
     MLP_HPARAMS,
     SCORING_CHUNK,
     TorchMLPClassifier,
+    _BatchedMLP,
     _set_deterministic,
     _train_batched,
     get_device,
@@ -33,88 +41,111 @@ def permute_features(X: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return X_shuffled
 
 
-@torch.no_grad()
-def shuffled_model_probabilities(
-    real_mlp: TorchMLPClassifier,
+@dataclass
+class ShuffledMLPs:
+    """The shuffled versions of one MLP, as one batched network."""
+
+    network: _BatchedMLP
+    hparams: dict
+    n_features: int
+    n_shuffles: int
+
+    @torch.no_grad()
+    def treated_probability(self, X: np.ndarray) -> np.ndarray:
+        """P(treated) of every cell, shape (n_shuffles, n_cells)."""
+        X = np.asarray(X, dtype=np.float32)
+        if len(X) == 0:
+            return np.empty((self.n_shuffles, 0), dtype=np.float32)
+        device = get_device()
+        network = self.network.to(device).eval()
+        parts = [
+            torch.softmax(
+                network(
+                    torch.as_tensor(X[start : start + SCORING_CHUNK], device=device)
+                ),
+                -1,
+            )[..., 1].cpu()
+            for start in range(0, len(X), SCORING_CHUNK)
+        ]
+        self.network.cpu()
+        return torch.cat(parts, dim=1).numpy()
+
+
+@dataclass
+class ShuffledElasticNets:
+    """The shuffled versions of one elastic net."""
+
+    models: list[ElasticNetClassifier]
+
+    def treated_probability(self, X: np.ndarray) -> np.ndarray:
+        """P(treated) of every cell, shape (n_shuffles, n_cells)."""
+        return np.stack([model.predict_proba(X)[:, 1] for model in self.models])
+
+
+def fit_shuffled_models(
+    real_model: TorchMLPClassifier | ElasticNetClassifier,
     X_train: np.ndarray,
     y_train: np.ndarray,
-    X_test: np.ndarray,
     n_shuffles: int,
     seed: int = 0,
-) -> np.ndarray:
-    """Refit a model on shuffled training features and score unshuffled cells.
-
-    The ``n_shuffles`` models are trained at once as one batched network, each
-    on its own permuted copy of ``X_train``, with ``real_mlp``'s
-    hyperparameters and number of epochs.
+) -> ShuffledMLPs | ShuffledElasticNets:
+    """Refit a model on shuffled copies of its own training features.
 
     Parameters
     ----------
-    real_mlp : TorchMLPClassifier
-        Fitted real model; gives the hyperparameters and the class order.
+    real_model : TorchMLPClassifier or ElasticNetClassifier
+        Fitted real model; gives the hyperparameters and, for an MLP, the
+        number of epochs.
     X_train, y_train : array-like
         The real model's own training cells (unshuffled) and labels.
-    X_test : array-like
-        Cells to score. Not shuffled.
     n_shuffles : int
         Number of independent permutations (seeds ``[seed, 0]``,
-        ``[seed, 1]``, ...).
+        ``[seed, 1]``, ...), the same for both model families.
 
     Returns
     -------
-    numpy.ndarray
-        Probabilities, shape (n_shuffles, n_test_cells, n_classes), classes in
-        the order of ``real_mlp.classes_``.
+    ShuffledMLPs or ShuffledElasticNets
+        The refit models; ``treated_probability`` scores cells with them.
     """
     classes, y_encoded = np.unique(np.asarray(y_train), return_inverse=True)
-    if not np.array_equal(classes, real_mlp.classes_):
+    if not np.array_equal(classes, real_model.classes_):
         raise ValueError("Training labels differ from the real model's classes")
     X_train = np.asarray(X_train, dtype=np.float32)
-    if X_train.shape[1] != real_mlp.n_features_in_:
+    if X_train.shape[1] != real_model.n_features_in_:
         raise ValueError("Training features differ from the real model's features")
+    shuffled_copies = (
+        permute_features(X_train, np.random.default_rng([seed, shuffle]))
+        for shuffle in range(n_shuffles)
+    )
 
-    _set_deterministic(real_mlp.random_state)
+    if isinstance(real_model, ElasticNetClassifier):
+        return ShuffledElasticNets(
+            [clone(real_model).fit(X, y_train) for X in shuffled_copies]
+        )
+
+    _set_deterministic(real_model.random_state)
     device = get_device()
     n_cells = len(y_encoded)
-    X_t = torch.cat(
-        [
-            torch.as_tensor(
-                permute_features(X_train, np.random.default_rng([seed, shuffle])),
-                device=device,
-            )
-            for shuffle in range(n_shuffles)
-        ]
-    )
+    X_t = torch.cat([torch.as_tensor(X, device=device) for X in shuffled_copies])
     y_t = torch.as_tensor(np.tile(y_encoded, n_shuffles), device=device).long()
-    params = {name: getattr(real_mlp, name) for name in MLP_HPARAMS}
-    with torch.enable_grad():
-        network, _ = _train_batched(
-            X_t,
-            y_t,
-            n_classes=len(classes),
-            # model k only sees the k-th permuted copy
-            train_sets=[
-                np.arange(n_cells) + shuffle * n_cells for shuffle in range(n_shuffles)
-            ],
-            params=params,
-            seed=real_mlp.random_state,
-            n_epochs=int(params["max_epochs"]),
-        )
+    network, _ = _train_batched(
+        X_t,
+        y_t,
+        n_classes=len(classes),
+        # model k only sees the k-th permuted copy
+        train_sets=[
+            np.arange(n_cells) + shuffle * n_cells for shuffle in range(n_shuffles)
+        ],
+        params={name: getattr(real_model, name) for name in MLP_HPARAMS},
+        seed=real_model.random_state,
+        n_epochs=int(real_model.max_epochs),
+    )
     del X_t, y_t
-
-    X_test = np.asarray(X_test, dtype=np.float32)
-    parts = [
-        torch.softmax(
-            network(
-                torch.as_tensor(X_test[start : start + SCORING_CHUNK], device=device)
-            ),
-            -1,
-        ).cpu()
-        for start in range(0, len(X_test), SCORING_CHUNK)
-    ]
-    del network
     if device.type == "cuda":
         torch.cuda.empty_cache()
-    if not parts:
-        return np.empty((n_shuffles, 0, len(classes)), dtype=np.float32)
-    return torch.cat(parts, dim=1).numpy()
+    return ShuffledMLPs(
+        network=network.cpu().eval(),
+        hparams=real_model.get_params(),
+        n_features=X_train.shape[1],
+        n_shuffles=n_shuffles,
+    )
