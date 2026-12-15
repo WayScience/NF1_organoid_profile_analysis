@@ -79,10 +79,12 @@ response_df <- morphology_cosine_df %>%
         by = c("Metadata_Biology_PatientTumor", "Metadata_Experiment_Treatment", "Metadata_Experiment_Dose")
     )
 
-# tumor_type_lookup/patient_palette (utils/r_plot_themes.r) don't carry
-# NF0037_T1_CQ1 - it's the same tumor re-imaged on a different instrument
-# (CQ1), so it inherits NF0037_T1's tumor type and color.
-local_tumor_type_lookup <- c(tumor_type_lookup, NF0037_T1_CQ1 = tumor_type_lookup[["NF0037_T1"]])
+# the consensus profiles carry no tumor type column
+response_df <- add_tumor_type(response_df, git_root)
+
+# patient_palette (utils/r_plot_themes.r) doesn't carry NF0037_T1_CQ1 - it's
+# the same tumor re-imaged on a different instrument (CQ1), so it inherits
+# NF0037_T1's color.
 local_patient_palette <- c(patient_palette, NF0037_T1_CQ1 = patient_palette[["NF0037_T1"]])
 # custom_MOA_palette's one multi-word key uses an embedded newline for
 # compact legend wrapping; Metadata_Experiment_Target stores it as a plain
@@ -99,11 +101,11 @@ check_palette_levels <- function(values, levels, column) {
 }
 check_palette_levels(
     response_df$Metadata_Biology_PatientTumor,
-    intersect(names(local_patient_palette), names(local_tumor_type_lookup)),
+    names(local_patient_palette),
     "Metadata_Biology_PatientTumor"
 )
 check_palette_levels(
-    local_tumor_type_lookup[response_df$Metadata_Biology_PatientTumor],
+    response_df$Metadata_Biology_TumorType,
     names(tumor_type_palette),
     "Metadata_Biology_TumorType"
 )
@@ -117,7 +119,6 @@ check_palette_levels(
 
 response_df <- response_df %>%
     dplyr::mutate(
-        Metadata_Biology_TumorType = local_tumor_type_lookup[Metadata_Biology_PatientTumor],
         Metadata_Biology_PatientTumor = factor(
             Metadata_Biology_PatientTumor, levels = names(local_patient_palette)
         ),

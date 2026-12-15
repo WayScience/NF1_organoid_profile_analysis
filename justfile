@@ -57,7 +57,7 @@ all:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_$(date +%Y%m%d_%H%M%S).log"
-    just setup download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures 2>&1 | tee "$logfile"
+    just setup download-data eda viability linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures 2>&1 | tee "$logfile"
 
 # Run every module end to end, in pipeline order.
 all-clean:
@@ -65,5 +65,5 @@ all-clean:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_clean_$(date +%Y%m%d_%H%M%S).log"
-    { just setup; just clean true; just download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
+    { just setup; just clean true; just download-data eda viability linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures; } 2>&1 | tee "$logfile"
 

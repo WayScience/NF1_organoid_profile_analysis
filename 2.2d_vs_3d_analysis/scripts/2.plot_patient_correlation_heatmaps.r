@@ -279,10 +279,12 @@ if (result_cache_is_fresh(CACHE_STEP, results_root, CODE_PATH, pdf_path, cache_i
 } else {
     cat(sprintf("Plotting %d comparisons\n", nrow(manifest)))
 
-# Merge every page into one combined PDF, in manifest order
-page_dir <- file.path(tempdir(), "correlation_heatmap_pages")
-dir.create(page_dir, showWarnings = FALSE)
-page_paths <- character(0)
+    # Merge every page into one combined PDF, in manifest order
+    # Each comparison page is cached on its own, so a page is only redrawn when
+    # its correlation file or this script changes
+    page_dir <- file.path(results_dir, "_page_cache")
+    dir.create(page_dir, recursive = TRUE, showWarnings = FALSE)
+    page_paths <- character(0)
 
     for (i in seq_len(nrow(manifest))) {
         comparison <- manifest[i, , drop = FALSE]
@@ -311,20 +313,21 @@ page_paths <- character(0)
         }
     }
 
-# Each comparison is rendered to its own single-page PDF, then merged into one file with Ghostscript.
-gs_bin <- Sys.which("gs")
-if (gs_bin == "") {
-    gs_candidate <- file.path(dirname(dirname(R.home())), "bin", "gs")
-    if (file.exists(gs_candidate)) gs_bin <- gs_candidate
-}
-if (gs_bin == "" || length(page_paths) == 0L) {
-    stop("Ghostscript (gs) not found, or no pages were plotted; cannot merge.")
-}
-status <- system2(
-    gs_bin,
-    c(
-        "-dBATCH", "-dNOPAUSE", "-q", "-sDEVICE=pdfwrite",
-        paste0("-sOutputFile=", pdf_path), page_paths
+    # Each comparison is rendered to its own single-page PDF, then merged into one file with Ghostscript.
+    gs_bin <- Sys.which("gs")
+    if (gs_bin == "") {
+        gs_candidate <- file.path(dirname(dirname(R.home())), "bin", "gs")
+        if (file.exists(gs_candidate)) gs_bin <- gs_candidate
+    }
+    if (gs_bin == "" || length(page_paths) == 0L) {
+        stop("Ghostscript (gs) not found, or no pages were plotted; cannot merge.")
+    }
+    status <- system2(
+        gs_bin,
+        c(
+            "-dBATCH", "-dNOPAUSE", "-q", "-sDEVICE=pdfwrite",
+            paste0("-sOutputFile=", pdf_path), page_paths
+        )
     )
     if (status != 0L) stop("Ghostscript failed to merge the heatmap pages.")
 

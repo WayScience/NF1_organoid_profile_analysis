@@ -41,7 +41,7 @@ morphology_vs_viability_path <- file.path(figures_dir, "morphology_vs_viability_
 # Viability is % of the patient's DMSO, so 100 means no change.
 viability_midpoint <- 100
 compartment_labels <- c(organoid = "Organoid", single_cell = "Single cell")
-tumor_type_levels <- c("cNF", "pNF", "MPNST", "Other")
+tumor_type_levels <- names(tumor_type_palette)
 
 summary_df <- read_parquet(summary_path) %>%
     mutate(

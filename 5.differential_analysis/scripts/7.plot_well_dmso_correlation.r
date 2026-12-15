@@ -36,7 +36,7 @@ plate_map_path <- file.path(figures_dir, "plate_well_dmso_correlation.pdf")
 treatment_figure_path <- file.path(figures_dir, "well_dmso_correlation_by_treatment.pdf")
 
 compartment_labels <- c(organoid = "Organoid", single_cell = "Single cell")
-tumor_type_levels <- c("cNF", "pNF", "MPNST", "Other")
+tumor_type_levels <- names(tumor_type_palette)
 
 correlation_df <- read_parquet(correlation_path) %>%
     mutate(

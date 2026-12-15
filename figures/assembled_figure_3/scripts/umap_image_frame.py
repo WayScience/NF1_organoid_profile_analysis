@@ -118,14 +118,17 @@ labels = labels_tumor
 MISSING_COLOR = "#CCCCCC"
 
 tumor_type_palette = {
-    "cNF": "#1B9E77",
-    "pNF": "#D95F02",
-    "MPNST": "#7570B3",
-    "Other": "#999999",
+    "cNF": "#009E73",
+    "Neurofibroma": "#E69F00",
+    "pNF": "#56B4E9",
+    "MPNST": "#D55E00",
+    "Schwannoma": "#0072B2",
+    "Sarcoma": "#CC79A7",
+    "Myopericytoma": "#4D4D4D",
 }
 
-# tab20_palette_for_patients applied in the canonical patient order from
-# tumor_type_lookup (r_plot_themes.r).
+# tab20_palette_for_patients applied in the canonical patient order
+# (patient_order in r_plot_themes.r).
 _patient_order = [
     "NF0014_T1",
     "NF0014_T2",
@@ -138,6 +141,7 @@ _patient_order = [
     "NF0040_T1",
     "NF0055_T1",
     "SARCO361_T1",
+    "SARCO219_T2",
 ]
 _tab20_patients = [
     "#1f77b4",

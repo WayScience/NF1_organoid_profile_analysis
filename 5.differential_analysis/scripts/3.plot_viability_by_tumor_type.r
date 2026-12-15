@@ -104,7 +104,7 @@ patient_viability_path <- file.path(results_dir, "viability_log2fc_by_patient_tu
 tumor_type_viability_path <- file.path(results_dir, "viability_log2fc_by_tumor_type.parquet")
 figure_path <- file.path(figures_dir, "viability_percent_by_tumor_type.pdf")
 
-tumor_type_levels <- c("cNF", "pNF", "MPNST", "Other")
+tumor_type_levels <- names(tumor_type_palette)
 
 
 

@@ -8,7 +8,7 @@
 #      insets of the cell (bottom; the square marks the region of the inset). From
 #      render_baseline_cells.py, which also draws the scale bars
 # The two plots of every measure are: by tumor type and by tumor sample.
-# The patient with both a cNF and a pNF sample (found from the patient IDs) is
+# The patient with samples of two tumor types (found from the patient IDs) is
 # marked in every plot.
 # Plots show the single values as violins: cells, or FOVs for the cell counts. Medians
 # are not drawn; they are only the unit of the tests.
@@ -23,10 +23,11 @@
 #
 # Statistics: the replicate is the tumor sample (the median of its well values),
 # because wells of one tumor are not independent. Kruskal-Wallis across tumor types, and
-# exact two-sided Wilcoxon rank-sum of cNF vs pNF (bracket), in A, C, E, and G. The
+# exact two-sided Wilcoxon rank-sum of cNF vs pNF (bracket; the only tumor types with
+# more than one sample), in A, C, E, and G. The
 # "same patient" bracket of B, D, F, and H compares the two tumors of one patient, so
 # the wells are the replicates there (same Wilcoxon test): this tells whether these two
-# tumors differ, not whether cNF and pNF do. p-values are not corrected for the number of
+# tumors differ, not whether their tumor types do. p-values are not corrected for the number of
 # tests. Saved to results/figure_4_statistics.parquet.
 
 packages <- c("ggplot2", "patchwork", "dplyr", "tidyr", "arrow", "ggrastr", "png")
@@ -56,9 +57,12 @@ find_git_root <- function() {
 
 root_dir <- find_git_root()
 source(file.path(root_dir, "utils", "r_plot_themes.r"))
+source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 
 # --- paths (all relative to the git root) --------------------------------
 profiles_3d_dir <- file.path(root_dir, "data", "profiles_3D")
+# the tumor samples; leaves out NF0037_T1_CQ1, the re-imaged QC replicate
+patient_ids_path <- file.path(root_dir, "data", "patient_IDs.txt")
 figure_dir <- file.path(root_dir, "figures", "assembled_figure_4")
 # 3D renders and their selection, from render_baseline_cells.py
 renders_dir <- file.path(figure_dir, "data", "baseline_cells")
@@ -85,33 +89,41 @@ CELL_VOLUME_COL <- "Cell_NoChannel_VolumeSizeShape_Volume"
 # number of other segmented cells that touch the cell in 3D
 NEIGHBORS_COL <- "Metadata_Neighbors_CellNoChannelNeighborsNeighborsCountAdjacent"
 tumor_type_levels <- names(tumor_type_palette)
+# the two tumor types with more than one tumor sample
+COMPARED_TYPES <- c("cNF", "pNF")
 
 # ======================================================================
-# Tumor samples and the patient with both cNF and pNF
+# Tumor samples and the patient with two tumor types
 
 # ======================================================================
-# tumor_type_lookup leaves out NF0037_T1_CQ1, the re-imaged QC replicate
-samples_df <- tibble(
-    sample = names(tumor_type_lookup),
-    tumor_type = factor(unname(tumor_type_lookup), levels = tumor_type_levels),
-    patient = sub("_T[0-9]+$", "", names(tumor_type_lookup))
-) %>%
+samples_df <- tibble(sample = trimws(readLines(patient_ids_path))) %>%
+    filter(sample != "") %>%
+    add_tumor_type(root_dir, patient_col = "sample") %>%
+    transmute(
+        sample,
+        tumor_type = factor(Metadata_Biology_TumorType, levels = tumor_type_levels),
+        patient = sub("_T[0-9]+$", "", sample)
+    ) %>%
     group_by(patient) %>%
-    mutate(has_both = all(c("cNF", "pNF") %in% tumor_type)) %>%
+    mutate(has_both = n_distinct(tumor_type) > 1) %>%
     ungroup()
+stopifnot(!anyNA(samples_df$tumor_type))
 both_patients <- unique(samples_df$patient[samples_df$has_both])
 stopifnot(length(both_patients) == 1)
-both_label <- paste0("Patient with both\ncNF and pNF (", both_patients, ")")
+both_types <- as.character(sort(samples_df$tumor_type[samples_df$has_both]))
+stopifnot(length(both_types) == 2)
+both_label <- paste0("Patient with both\n", both_types[1], " and ", both_types[2], " (", both_patients, ")")
 single_label <- "Patients with one\ntumor sample"
 
-# by tumor type; the two samples of the marked patient meet at the cNF / pNF border
+# by tumor type; the two samples of the marked patient meet at the border of their types
 samples_df <- samples_df %>%
-    arrange(tumor_type, if_else(tumor_type == "cNF", has_both, !has_both), sample) %>%
+    arrange(tumor_type, if_else(tumor_type == both_types[1], has_both, !has_both), sample) %>%
     mutate(
         sample = factor(sample, levels = sample),
         marker = factor(if_else(has_both, both_label, single_label), levels = c(both_label, single_label))
     )
 both_x <- which(samples_df$has_both)
+stopifnot(diff(both_x) == 1)
 
 # ======================================================================
 # DMSO cells and wells
@@ -227,24 +239,25 @@ exact_rank_sum_p <- function(x, y) {
     sums <- combn(length(ranks), length(x), function(i) sum(ranks[i]))
     mean(abs(sums - expected) >= abs(sum(ranks[seq_along(x)]) - expected) - 1e-9)
 }
-cnf_pnf_test <- function(df, panel, measure, cell_set, unit = "tumor sample") {
-    cnf <- df$value[df$tumor_type == "cNF"]
-    pnf <- df$value[df$tumor_type == "pNF"]
+type_pair_test <- function(df, types, panel, measure, cell_set, unit = "tumor sample") {
+    first <- df$value[df$tumor_type == types[1]]
+    second <- df$value[df$tumor_type == types[2]]
     tibble(
         panel = panel, measure = measure, cell_set = cell_set,
-        test = "Wilcoxon rank-sum (exact): cNF vs pNF", unit = unit,
-        n = paste0(length(cnf), " cNF, ", length(pnf), " pNF"),
-        median_cnf = median(cnf), median_pnf = median(pnf),
-        p_value = exact_rank_sum_p(cnf, pnf)
+        test = paste("Wilcoxon rank-sum (exact):", types[1], "vs", types[2]), unit = unit,
+        n = paste0(length(first), " ", types[1], ", ", length(second), " ", types[2]),
+        tumor_type_1 = types[1], tumor_type_2 = types[2],
+        median_1 = median(first), median_2 = median(second),
+        p_value = exact_rank_sum_p(first, second)
     )
 }
 measure_tests <- function(wells, type_panel, patient_panel, measure, cell_set) {
     samples <- sample_medians(wells)
     bind_rows(
         tumor_type_test(samples, type_panel, measure, cell_set),
-        cnf_pnf_test(samples, type_panel, measure, cell_set),
-        cnf_pnf_test(
-            wells %>% filter(has_both), patient_panel, measure, cell_set,
+        type_pair_test(samples, COMPARED_TYPES, type_panel, measure, cell_set),
+        type_pair_test(
+            wells %>% filter(has_both), both_types, patient_panel, measure, cell_set,
             unit = paste("well of", both_patients)
         )
     )
@@ -314,16 +327,19 @@ height_above <- function(values, log_y) {
 by_tumor_type <- function(values, y_title, panel, log_y = FALSE, smoothing = 1) {
     # violins: single values (cells or FOVs); bracket: test of cNF vs pNF
     above <- height_above(values$value, log_y)
+    compared_x <- match(COMPARED_TYPES, tumor_type_levels)
     (
         ggplot(values, aes(x = tumor_type, y = value))
+        + scale_x_discrete(drop = FALSE)
         + violins(values, smoothing)
-        + annotate("segment", x = 1, xend = 2, y = above(0.06), yend = above(0.06))
+        + annotate("segment", x = compared_x[1], xend = compared_x[2], y = above(0.06), yend = above(0.06))
         + annotate(
-            "text", x = 1.5, y = above(0.12), label = p_text(panel, "Wilcoxon"), size = LABEL_SIZE / .pt
+            "text", x = compared_x[1], y = above(0.12), hjust = 0,
+            label = paste0(paste(COMPARED_TYPES, collapse = " vs "), ", ", p_text(panel, "Wilcoxon")), size = LABEL_SIZE / .pt
         )
         + tumor_type_colours
         + labs(x = "Tumor type", y = y_title, subtitle = paste0("Kruskal-Wallis, ", p_text(panel, "Kruskal")))
-        + theme_manuscript(base_size = base_size)
+        + theme_manuscript(base_size = base_size, x_text = "angled")
         + theme(plot.subtitle = element_text(size = LABEL_SIZE), legend.position = "none")
     )
 }
@@ -475,7 +491,7 @@ panel_m <- (
 # Assemble with patchwork
 # ======================================================================
 width <- 32
-height <- 23
+height <- 19
 options(repr.plot.width = width, repr.plot.height = height)
 
 tag_theme <- theme(plot.tag = element_text(face = "bold", size = 28))
@@ -488,7 +504,7 @@ plots <- (
 final_plot <- wrap_plots(
     wrap_elements(plots),
     wrap_elements(panel_m + labs(tag = "I") + tag_theme),
-    ncol = 1, heights = c(13, 10)
+    ncol = 1, heights = c(13, 6)
 )
 
 ggsave(assembled_figure_path, plot = final_plot, width = width, height = height, dpi = 600)

@@ -58,7 +58,7 @@ selected_volume_size_shape_path <- file.path(
 
 FDR_MAX <- 0.05
 POOLED_MEK_GROUP <- "All MEKi"
-tumor_type_levels <- c("cNF", "pNF", "MPNST", "Other")
+tumor_type_levels <- names(tumor_type_palette)
 # "All MEKi" (pooled) first, then each drug's doses together, in the same order
 # step 3 builds MEK_GROUPS
 mek_drug_order <- c("Binimetinib", "Mirdametinib", "Trametinib", "Selumetinib")

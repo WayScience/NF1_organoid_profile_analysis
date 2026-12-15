@@ -127,8 +127,8 @@ for (profile in names(lm_files)) {
         label <- paste0("Treatment-only significant: ", profile, ", ", model, " model")
         meki_sig <- sig |> filter(sub("_.*$", "", treatment) %in% meki_drugs)
         # the full matrix, then the same matrix subset to the MEKi treatments
-        pages[[length(pages) + 1]] <- heatmap_grid_page(list(cooccurrence_heatmap(sig, label)))
-        pages[[length(pages) + 1]] <- heatmap_grid_page(list(cooccurrence_heatmap(meki_sig, paste0(label, " (MEKi treatments only)"))))
+        pages[[length(pages) + 1]] <- heatmap_grid_page(list(cooccurrence_heatmap(sig, label, root_dir)))
+        pages[[length(pages) + 1]] <- heatmap_grid_page(list(cooccurrence_heatmap(meki_sig, paste0(label, " (MEKi treatments only)"), root_dir)))
     }
 }
 save_plots_pdf(pages, cooccurrence_pdf, width = 15, height = 10)
@@ -154,7 +154,7 @@ ggsave(
 # panel: treatment-only co-occurrence heatmap, organoid, original model
 sig_organoid <- read_significant(lm_files[["organoid"]][["original"]])
 ht_organoid_notitle <- cooccurrence_heatmap(
-    sig_organoid, title = NULL, show_title = FALSE, legend_title_size = 22, legend_label_size = 20
+    sig_organoid, title = NULL, root_dir = root_dir, show_title = FALSE, legend_title_size = 22, legend_label_size = 20
 )
 png(file.path(multiresult_figure_subpanels_path, "cooccurrence_organoid_original.png"), width = 15, height = 10, units = "in", res = 600)
 ComplexHeatmap::draw(ht_organoid_notitle)

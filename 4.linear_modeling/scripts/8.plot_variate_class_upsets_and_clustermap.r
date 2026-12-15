@@ -21,7 +21,7 @@ source(file.path(root_dir, "utils/r_plot_themes.r"))
 source(file.path(root_dir, "utils/r_plot_funcs.r"))
 
 # run tag of the tables made by 7.calculate_variate_class_upsets_and_clustermap (profile + variate groups)
-tag <- "sc_T-O-C-N-M-X-Y-Z-D"
+tag <- "sc_T-O-C-N-X-Y-Z-D"
 results_path <- file.path(root_dir, "4.linear_modeling/results/variate_class_plots", tag)
 
 read_result <- function(name) arrow::read_parquet(file.path(results_path, name))
@@ -29,7 +29,7 @@ read_result <- function(name) arrow::read_parquet(file.path(results_path, name))
 membership <- read_result("membership.parquet")
 patients <- sort(unique(membership$patient))
 treatments <- sort(unique(membership$treatment))
-if (tag == "sc_T-O-C-N-M-X-Y-Z-D") {
+if (tag == "sc_T-O-C-N-X-Y-Z-D") {
     figure_name <- "sc_technical_model_results"
 }
 figures_path <- file.path(root_dir, "4.linear_modeling/figures/variate_class_plots", figure_name)
@@ -73,11 +73,11 @@ add_page <- function(plot, width, height) {
 # columns are hierarchically clustered here (Ward.D2 on the scaled values). Row annotations use the manuscript
 # theme palettes; the bar at the bottom shows which variates are significant in each class (column).
 add_page(
-    heatmap_grid_page(list(plot_clustermap(read_result, "class_count_matrix.parquet", "clustermap_counts", "column-scaled\nlog1p(count)"))),
+    heatmap_grid_page(list(plot_clustermap(read_result, "class_count_matrix.parquet", "clustermap_counts", "column-scaled\nlog1p(count)", root_dir))),
     10, 12
 )
 add_page(
-    heatmap_grid_page(list(plot_clustermap(read_result, "class_fraction_matrix.parquet", "clustermap_fractions", "column-scaled\nlog1p(fraction)"))),
+    heatmap_grid_page(list(plot_clustermap(read_result, "class_fraction_matrix.parquet", "clustermap_fractions", "column-scaled\nlog1p(fraction)", root_dir))),
     10, 12
 )
 

@@ -1,12 +1,14 @@
 #!/bin/bash
 
+set -eo pipefail
+
 git_root=$(git rev-parse --show-toplevel)
 if [ -z "$git_root" ]; then
     echo "Error: Could not find the git root directory."
     exit 1
 fi
 
-jupyter nbconvert --to=script --FilesWriter.build_directory="$git_root"/figures/assembled_figure_3/scripts/ "$git_root"/figures/assembled_figure_3/notebooks/*.ipynb
+uv run jupyter nbconvert --to=script --FilesWriter.build_directory="$git_root"/figures/assembled_figure_3/scripts/ "$git_root"/figures/assembled_figure_3/notebooks/*.ipynb
 
 # "try" block: deactivate any active environments, ignore failures
 {

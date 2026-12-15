@@ -130,7 +130,7 @@ def plot_decomposed_variance(df, model_name, level_order=None, save_path=None):
     - level_order: List specifying the order of terms. Defaults to row order.
     - save_path: Path to save the plot (png, dpi=600). If None, not saved.
     """
-    # horizontal boxplots so long term names (e.g. manhattan_distance_from_center)
+    # horizontal boxplots so long term names (e.g. cell_per_organoid_count)
     # sit on the y axis and cannot overlap; each box summarises every fitted
     # model (feature x patient x treatment) rather than a single mean
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -204,7 +204,7 @@ for lm_name, lm_dict in lm_results_dict.items():
 # 1. How is `residual_pct` distributed across models? Is a high mean driven by a few bad models or is it uniformly high?
 # 2. Is it concentrated in particular feature families (compartment, channel, feature type)?
 # 3. Is it concentrated in particular patients or treatments?
-# 4. How much does adding the technical covariates (position, distance from center) actually reduce it? If barely, the missing variance is not explained by any of the modeled spatial/count terms.
+# 4. How much does adding the technical covariates (object position and z-depth) actually reduce it? If barely, the missing variance is not explained by any of the modeled spatial/count terms.
 # 5. Which technical covariates matter?
 
 # ## 2.0 Load one row per fitted model

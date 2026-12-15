@@ -74,9 +74,6 @@ METADATA_2D_RENAME = {
 }
 
 
-# In[ ]:
-
-
 # In[3]:
 
 
@@ -451,10 +448,6 @@ for projection in PROJECTIONS:
                     f"{summary['n_defined_correlations']:,} defined correlations",
                     flush=True,
                 )
-
-
-# In[7]:
-
 
 
 # In[7]:

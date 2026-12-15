@@ -527,21 +527,28 @@ plot_boxplot_horizontal <- function(
     p
 }
 
-derive_tumor_type_lookup <- function(
-    profiles_3D, patient_col = "Metadata_Biology_PatientTumor",
-    tumor_type_col = "Metadata_Biology_TumorType"
-) {
-    #' Named vector of patient_tumor -> tumor type (cNF/pNF/MPNST/Other),
-    #' derived from the tumor-type column carried by 3D profiles. 2D profiles
-    #' have no tumor-type column, so 2D data is mapped through this
-    #' 3D-derived lookup by patient_tumor id. Rows with a missing tumor type
-    #' are ignored; a patient mapping to more than one tumor type is an error.
-    pairs <- unique(profiles_3D[!is.na(profiles_3D[[tumor_type_col]]), c(patient_col, tumor_type_col)])
-    conflicting <- unique(pairs[[patient_col]][duplicated(pairs[[patient_col]])])
-    if (length(conflicting) > 0) {
-        stop("Patients with more than one tumor type in 3D profiles: ", paste(conflicting, collapse = ", "))
+add_tumor_type <- function(data, root_dir, patient_col = "Metadata_Biology_PatientTumor") {
+    #' Add the Metadata_Biology_TumorType column to a table that lacks it (the
+    #' 2D profiles, the aggregated / consensus profiles and tables made from
+    #' them), joined by patient_col. The values are the column of each
+    #' patient's own 3D single-cell profile, because the pooled 3D profiles
+    #' leave out NF0037_T1. Stops when a patient has no profile, no tumor
+    #' type, or more than one.
+    tumor_type_of <- function(patient) {
+        path <- file.path(
+            root_dir, "data", "profiles_3D", patient, "6.feature_selected_profiles", "sc_fs.parquet"
+        )
+        if (!file.exists(path)) stop("No 3D single-cell profile with a tumor type for ", patient)
+        tumor_type <- arrow::read_parquet(path, col_select = "Metadata_Biology_TumorType")[[1]]
+        tumor_type <- unique(as.character(tumor_type[!is.na(tumor_type)]))
+        if (length(tumor_type) != 1) stop(patient, " has ", length(tumor_type), " tumor types in its 3D profile")
+        tumor_type
     }
-    setNames(as.character(pairs[[tumor_type_col]]), pairs[[patient_col]])
+    patient_ids <- as.character(data[[patient_col]])
+    patients <- unique(patient_ids[!is.na(patient_ids)])
+    tumor_types <- vapply(patients, tumor_type_of, character(1), USE.NAMES = FALSE)
+    data$Metadata_Biology_TumorType <- tumor_types[match(patient_ids, patients)]
+    data
 }
 
 plot_group_density_with_stats <- function(
@@ -555,7 +562,7 @@ plot_group_density_with_stats <- function(
     #' stat_col -- e.g. sum of raw counts, or mean of an already-per-unit
     #' metric like cells-per-organoid) annotated top-right, one line per
     #' group. tumor_type_col must already be a factor leveled
-    #' cNF/pNF/MPNST/Other (utils/r_plot_themes.r::tumor_type_palette) so
+    #' in the order of utils/r_plot_themes.r::tumor_type_palette so
     #' "All" sorts last both in the legend and the annotation.
     group_order <- c(names(tumor_type_palette), "All")
     group_palette <- c("All" = "black", tumor_type_palette)
@@ -604,8 +611,8 @@ build_tumor_type_count_plots <- function(
     #' (axes swapped so tumor-type fill colors are legible), and by
     #' treatment faceted by patient (axes swapped so the many treatment
     #' labels read horizontally, legend moved below to save width).
-    #' tumor_type_col must already be a factor leveled cNF/pNF/MPNST/Other
-    #' (see utils/r_plot_themes.r::tumor_type_palette) so "All"/"Total"
+    #' tumor_type_col must already be a factor leveled in the order of
+    #' utils/r_plot_themes.r::tumor_type_palette so "All"/"Total"
     #' sort last below. base_size_overview (defaults to base_size) sets the
     #' font size for just the first two (single-panel, low-information-
     #' density) plots, independent of the rest -- useful when the shared
@@ -1112,7 +1119,7 @@ plot_patient_upset <- function(combos, patients, class_label, treatment) {
     )
 }
 
-cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_size = 14, legend_label_size = 12) {
+cooccurrence_heatmap <- function(sig, title, root_dir, show_title = TRUE, legend_title_size = 14, legend_label_size = 12) {
     #' Clustered heatmap of treatment-only significant features (rows) across patient-treatments
     #' (columns), annotated with patient, tumor type, drug, dose and feature type.
     #' show_title = FALSE drops column_title (used for the multiresult-figure subpanel, which embeds
@@ -1123,8 +1130,8 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     sig <- sig |> mutate(patient_treatment = paste(patient, treatment, sep = " | "))
     columns <- sig |>
         distinct(patient, treatment, patient_treatment) |>
+        add_tumor_type(root_dir, patient_col = "patient") |>
         mutate(
-            tumor_type = tumor_type_lookup[patient],
             drug = sub("_.*$", "", treatment),
             dose = sub("^.*_", "", treatment)
         )
@@ -1133,7 +1140,7 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     mat[cbind(match(sig$feature, features$feature), match(sig$patient_treatment, columns$patient_treatment))] <- 1
 
     top_annotation <- HeatmapAnnotation(
-        Patient = columns$patient, `Tumor type` = columns$tumor_type,
+        Patient = columns$patient, `Tumor type` = columns$Metadata_Biology_TumorType,
         Treatment = columns$drug, Dose = columns$dose,
         col = list(Patient = patient_palette, `Tumor type` = tumor_type_palette,
                    Treatment = custom_treatment_palette, Dose = dose_label_palette),
@@ -1173,7 +1180,7 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     )
 }
 
-plot_clustermap <- function(read_result, matrix_name, order_prefix, label) {
+plot_clustermap <- function(read_result, matrix_name, order_prefix, label, root_dir) {
     #' Clustermap of all patient x treatment class-count profiles: log1p, column min-max scaling,
     #' hierarchical clustering (Ward.D2 on the scaled values). Row annotations use the manuscript
     #' palettes; the bar at the bottom shows which variates are significant in each class (column).
@@ -1193,8 +1200,11 @@ plot_clustermap <- function(read_result, matrix_name, order_prefix, label) {
 
     patient_of_row <- sub("\\|.*$", "", row_order)
     treatment_of_row <- sub("^[^|]*\\|", "", row_order)
+    tumor_type_of_row <- add_tumor_type(
+        data.frame(patient = patient_of_row), root_dir, patient_col = "patient"
+    )$Metadata_Biology_TumorType
     left_annotation <- rowAnnotation(
-        Patient = patient_of_row, `Tumor type` = tumor_type_lookup[patient_of_row],
+        Patient = patient_of_row, `Tumor type` = tumor_type_of_row,
         Treatment = sub("_.*$", "", treatment_of_row), Dose = sub("^.*_", "", treatment_of_row),
         col = list(Patient = patient_palette, `Tumor type` = tumor_type_palette,
                    Treatment = custom_treatment_palette, Dose = dose_label_palette),

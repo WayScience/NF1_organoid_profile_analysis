@@ -191,25 +191,15 @@ FEATURE_TYPE_PALETTE = {
     "Texture": "#FF7F00",
 }
 
-TUMOR_TYPE_LOOKUP = {
-    "NF0014_T1": "cNF",
-    "NF0014_T2": "pNF",
-    "NF0016_T1": "pNF",
-    "NF0018_T6": "cNF",
-    "NF0021_T1": "cNF",
-    "NF0030_T1": "Other",
-    "NF0035_T1": "cNF",
-    "NF0037_T1": "cNF",
-    "NF0040_T1": "Other",
-    "NF0055_T1": "pNF",
-    "SARCO361_T1": "MPNST",
-}
-
+# matches tumor_type_palette in utils/r_plot_themes.r
 TUMOR_TYPE_PALETTE = {
-    "cNF": "#1B9E77",
-    "pNF": "#D95F02",
-    "MPNST": "#7570B3",
-    "Other": "#999999",
+    "cNF": "#009E73",
+    "Neurofibroma": "#E69F00",
+    "pNF": "#56B4E9",
+    "MPNST": "#D55E00",
+    "Schwannoma": "#0072B2",
+    "Sarcoma": "#CC79A7",
+    "Myopericytoma": "#4D4D4D",
 }
 
 TUMOR_TYPE_ORDER = list(TUMOR_TYPE_PALETTE)

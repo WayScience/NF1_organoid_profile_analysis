@@ -57,7 +57,12 @@ import skimage.measure
 import skimage.segmentation
 import tifffile
 from microfilm.microplot import Microimage
-from notebook_init_utils.notebook_init_utils import bandicoot_check, init_notebook
+from notebook_init_utils import (
+    TUMOR_TYPE_ORDER,
+    add_tumor_type,
+    bandicoot_check,
+    init_notebook,
+)
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
@@ -83,23 +88,9 @@ cache_dir.mkdir(parents=True, exist_ok=True)
 renders_dir.mkdir(parents=True, exist_ok=True)
 selection_path.parent.mkdir(parents=True, exist_ok=True)
 
-# tumor samples of the figure, grouped as by tumor_type_lookup in
-# utils/r_plot_themes.r (the profiles hold the diagnoses); the re-imaged QC
-# replicate NF0037_T1_CQ1 is left out
-TUMOR_TYPE_LOOKUP = {
-    "NF0014_T1": "cNF",
-    "NF0014_T2": "pNF",
-    "NF0016_T1": "pNF",
-    "NF0018_T6": "cNF",
-    "NF0021_T1": "cNF",
-    "NF0030_T1": "Other",
-    "NF0035_T1": "cNF",
-    "NF0037_T1": "cNF",
-    "NF0040_T1": "Other",
-    "NF0055_T1": "pNF",
-    "SARCO361_T1": "MPNST",
-}
-TUMOR_TYPES = ["cNF", "pNF", "MPNST", "Other"]
+# tumor samples of the figure; leaves out the re-imaged QC replicate NF0037_T1_CQ1
+patient_ids_path = root_dir / "data" / "patient_IDs.txt"
+PATIENTS = patient_ids_path.read_text().split()
 CELLS_PER_TUMOR_TYPE = 2
 # typical cells per sample (one per FOV) among which the least debris decides
 IMAGES_PER_SAMPLE = 5
@@ -209,13 +200,17 @@ def load_candidates(patient: str) -> pd.DataFrame:
 
 
 candidates = {}
-for patient in TUMOR_TYPE_LOOKUP:
+for patient in PATIENTS:
     if not (images_base_dir / "data" / patient / IMAGE_STAGE).exists():
         print(f"{patient}: no deconvolved images, not in the montage")
         continue
     candidates[patient] = load_candidates(patient)
-tumor_type_of = {patient: TUMOR_TYPE_LOOKUP[patient] for patient in candidates}
-assert set(tumor_type_of.values()) == set(TUMOR_TYPES)
+tumor_type_of = (
+    add_tumor_type(pd.DataFrame({"patient": list(candidates)}), root_dir, "patient")
+    .set_index("patient")["Metadata_Biology_TumorType"]
+    .to_dict()
+)
+assert set(tumor_type_of.values()) == set(TUMOR_TYPE_ORDER)
 pd.Series({patient: len(df) for patient, df in candidates.items()})
 
 # ## Crop and quality filters
@@ -679,7 +674,7 @@ def cells_by_debris(patient: str) -> list:
 
 
 selected = []
-for tumor_type in TUMOR_TYPES:
+for tumor_type in TUMOR_TYPE_ORDER:
     queues, n_usable = [], 0
     for patient, patient_type in tumor_type_of.items():
         if patient_type == tumor_type and n_usable < CELLS_PER_TUMOR_TYPE:

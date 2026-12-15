@@ -72,6 +72,7 @@ if in_notebook:
 else:
     import tqdm
 
+
 # ## Parameters
 
 # In[2]:
@@ -79,6 +80,7 @@ else:
 
 correlation_dir = pathlib.Path(f"{root_dir}/1.EDA/results/correlation/").resolve()
 correlation_dir.mkdir(parents=True, exist_ok=True)
+
 
 # ## Shared preprocessing
 
@@ -107,7 +109,9 @@ def clean_profile(df, patient_col):
 
     df[feature_columns] = df[feature_columns].apply(pd.to_numeric, errors="coerce")
 
-    feature_columns = [c for c in feature_columns if c in df.columns]
+    # Remove features that are NaN in every row (matches 2.generate_pca);
+    # otherwise the row filter below would drop the whole profile
+    feature_columns = [c for c in feature_columns if not df[c].isna().all()]
 
     df = df.dropna(subset=feature_columns, axis=0).reset_index(drop=True)
     return df, metadata_columns, feature_columns

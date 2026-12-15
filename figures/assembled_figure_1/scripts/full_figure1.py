@@ -27,7 +27,7 @@
 # **Requires:** `numpy`, `matplotlib`, `scipy`
 #
 # > The feature-type tiles come from the feature-type illustration (`feature_types_illustration_path`),
-# > and the logos from `figures/workflow_figures/assets/logos/`. All micrographs and profiling schematics
+# > and the logos from `figures/assembled_figure_1/assets/logos/`. All micrographs and profiling schematics
 # > are synthetic.
 # >
 # > For the synthetic channel images: To use real data, replace the arrays returned by
@@ -54,18 +54,18 @@ root_dir, in_notebook = init_notebook()
 
 
 output_figure_file_path = pathlib.Path(
-    f"{root_dir}/figures/assembled_figures/figures/final_full_figure_pdo_workflow.png"
+    f"{root_dir}/figures/assembled_figure_1/figures/final_full_figure_pdo_workflow.png"
 )
 output_figure_file_path.parent.mkdir(parents=True, exist_ok=True)
 
 # raster images used in the figure
-image_dir = pathlib.Path(f"{root_dir}/figures/assembled_figures/assets/images")
+image_dir = pathlib.Path(f"{root_dir}/figures/assembled_figure_1/assets/images")
 feature_types_illustration_path = pathlib.Path(
-    f"{root_dir}/figures/assembled_figures/imported_media/Feature_types_wide.png"
+    f"{root_dir}/figures/assembled_figure_1/imported_media/Feature_types_wide.png"
 )
 
 # software logos (each project's own logo, from its GitHub repo)
-LOGO_DIR = pathlib.Path(f"{root_dir}/figures/assembled_figures/assets/logos")
+LOGO_DIR = pathlib.Path(f"{root_dir}/figures/assembled_figure_1/assets/logos")
 COSMICQC_LOGO = LOGO_DIR / "cosmicqc_icon.png"
 PYCYTOMINER_LOGO = LOGO_DIR / "pycytominer_icon.png"
 ZEDPROFILER_LOGO = LOGO_DIR / "zedprofiler_icon.png"
