@@ -16,6 +16,7 @@ import pandas as pd
 
 warnings.filterwarnings("ignore")
 
+
 # In[2]:
 
 
@@ -85,6 +86,7 @@ mean_counts.to_parquet(
     results_dir / "cell_counts" / "count_viability_dropped_patients.parquet",
     index=False,
 )
+
 
 # In[3]:
 

@@ -18,6 +18,7 @@ from data_io import (
     VARIATE_CLASS_RESULTS,
     VARIATE_VS_RESIDUAL_RESULTS,
     Dataset,
+    add_tumor_type,
     load_barcode_platemap,
     load_dataset,
     load_explained_variance,
@@ -36,7 +37,7 @@ from palettes import (
     TREATMENT_CLASS_DEFAULT,
     TREATMENT_CLASS_MAP,
     TREATMENT_MOA_MAP,
-    TUMOR_TYPE_LOOKUP,
+    TUMOR_TYPE_ORDER,
     TUMOR_TYPE_PALETTE,
     humanize_label,
     order_for,
@@ -993,7 +994,7 @@ def _normalize_lm_df(df: pd.DataFrame) -> pd.DataFrame:
     if "term" in df.columns:
         df["term"] = df["term"].replace({"Metadata_Experiment_Treatment": "treatment"})
     if "tumor_type" not in df.columns and "patient" in df.columns:
-        df["tumor_type"] = df["patient"].map(TUMOR_TYPE_LOOKUP)
+        df = add_tumor_type(df, "patient")
     return df
 
 
@@ -1794,7 +1795,7 @@ MORPHOLOGY_COLUMN = {
     "organoid": "organoid_mean_abs_log2fc",
     "single_cell": "single_cell_mean_abs_log2fc",
 }
-TUMOR_TYPES = ["cNF", "pNF", "MPNST", "Other"]
+TUMOR_TYPES = TUMOR_TYPE_ORDER
 MEK_MOA = "MEK1/2 inhibitor"
 MEK_LABEL = "MEK inhibitor"
 Q_THRESHOLD = 0.05

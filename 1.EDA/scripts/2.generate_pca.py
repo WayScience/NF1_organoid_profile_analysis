@@ -12,7 +12,7 @@
 #
 # The notebook saves PCA coordinates (`PC0`...`PC{N_COMPONENTS-1}`) plus per-component explained variance ratios as parquet files under `1.EDA/results/pca/`.
 
-# In[ ]:
+# In[1]:
 
 
 import pathlib
@@ -29,12 +29,14 @@ if in_notebook:
 else:
     import tqdm
 
+
 # In[2]:
 
 
 # PCA parameters
 N_COMPONENTS = 50
 OVERWRITE_EXISTING = False
+
 
 # In[3]:
 
@@ -59,7 +61,8 @@ all_patients_2D_and_3D_dirs = [
     if any(substr in x.name for substr in ["fs", "agg", "consensus"])
 ]
 
-# In[ ]:
+
+# In[4]:
 
 
 # generate a dict for each path

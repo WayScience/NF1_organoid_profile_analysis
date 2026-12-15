@@ -74,6 +74,7 @@ results_dir = root_dir / "figures" / "assembled_figure_3" / "results"
 sc_pca_scores_path = results_dir / "sc_pca_scores.parquet"
 pca_drivers_path = results_dir / "pca_drivers.parquet"
 
+
 # ## Load data
 
 # In[2]:
@@ -96,6 +97,7 @@ if "Metadata_cqc_debris" not in umap_data.columns:
         "this file and run 1.EDA/scripts/0.generate_umap.py again."
     )
 
+
 # In[3]:
 
 
@@ -113,6 +115,7 @@ umap_data[f"Metadata_raw_image_filepath"] = umap_data.apply(
     lambda row: _raw_image_filepath_channelx(row), axis=1
 )
 umap_data.head()
+
 
 # In[4]:
 
@@ -145,14 +148,17 @@ labels = labels_tumor
 MISSING_COLOR = "#CCCCCC"
 
 tumor_type_palette = {
-    "cNF": "#1B9E77",
-    "pNF": "#D95F02",
-    "MPNST": "#7570B3",
-    "Other": "#999999",
+    "cNF": "#009E73",
+    "Neurofibroma": "#E69F00",
+    "pNF": "#56B4E9",
+    "MPNST": "#D55E00",
+    "Schwannoma": "#0072B2",
+    "Sarcoma": "#CC79A7",
+    "Myopericytoma": "#4D4D4D",
 }
 
-# tab20_palette_for_patients applied in the canonical patient order from
-# tumor_type_lookup (r_plot_themes.r).
+# tab20_palette_for_patients applied in the canonical patient order
+# (patient_order in r_plot_themes.r).
 _patient_order = [
     "NF0014_T1",
     "NF0014_T2",
@@ -165,6 +171,7 @@ _patient_order = [
     "NF0040_T1",
     "NF0055_T1",
     "SARCO361_T1",
+    "SARCO219_T2",
 ]
 _tab20_patients = [
     "#1f77b4",
@@ -222,6 +229,7 @@ treatment_palette = {
     for lab in pd.unique(labels_treatment)
 }
 
+
 # In[5]:
 
 
@@ -232,6 +240,7 @@ plt.xlabel("UMAP 1")
 plt.ylabel("UMAP 2")
 plt.title("UMAP of 3D SCFS Data")
 plt.show()
+
 
 # ## Choose which points to show
 #
@@ -962,12 +971,14 @@ def frame_and_save(labels_arr, palette, legend_title, scheme):
 
 frame_and_save(labels_tumor, tumor_type_palette, "Tumor type", "tumor_type")
 
+
 # ### Colored by patient
 
 # In[9]:
 
 
 # frame_and_save(labels_patient, patient_palette, "Patient", "patient")
+
 
 # ### Colored by treatment (drug + dose)
 
@@ -978,6 +989,7 @@ frame_and_save(
     labels_treatment, treatment_palette, "Treatment (drug + dose)", "treatment"
 )
 pdf.close()
+
 
 # ### All three together
 #

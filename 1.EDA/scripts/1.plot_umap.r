@@ -109,30 +109,35 @@ patient_color_palette <- master_patient_palette[
 ]
 
 # Tumor type comes from the 3D profiles' Metadata_Biology_TumorType column.
-# 2D profiles carry no tumor-type column, so 2D rows are mapped through the
-# 3D-derived patient_tumor -> tumor type lookup. 3D rows are mapped through
-# the same lookup so that the few 3D rows missing a tumor type are filled in.
-patient_tumor_type_lookup <- derive_tumor_type_lookup(sc_3D_umap_results)
-
-sc_3D_umap_results$Metadata_Biology_TumorType <- patient_tumor_type_lookup[sc_3D_umap_results$Metadata_Biology_PatientTumor]
-max_projection_2D_sc_umap_results$Metadata_Biology_TumorType <- patient_tumor_type_lookup[max_projection_2D_sc_umap_results$Metadata_Biology_PatientTumor]
-middle_slice_2D_sc_umap_results$Metadata_Biology_TumorType <- patient_tumor_type_lookup[middle_slice_2D_sc_umap_results$Metadata_Biology_PatientTumor]
+# 2D profiles carry no tumor-type column, so it is joined from the 3D
+# profiles by patient (add_tumor_type in utils/r_plot_funcs.r).
+max_projection_2D_sc_umap_results <- add_tumor_type(max_projection_2D_sc_umap_results, root_dir)
+middle_slice_2D_sc_umap_results <- add_tumor_type(middle_slice_2D_sc_umap_results, root_dir)
 
 # Patient legend labels with tumor type in parentheses (e.g. "NF0014_T1
 # (cNF)"), used only for the unfaceted by-patient plots (which show a
 # legend); facet plots use the plain patient ID as their strip label and are
 # left unchanged.
-patient_legend_labels <- setNames(
-  paste0(names(patient_tumor_type_lookup), " (", patient_tumor_type_lookup, ")"),
-  names(patient_tumor_type_lookup)
+add_patient_label <- function(df) {
+  df %>%
+    mutate(
+      Metadata_Biology_PatientTumorLabel = paste0(
+        Metadata_Biology_PatientTumor, " (", Metadata_Biology_TumorType, ")"
+      )
+    )
+}
+sc_3D_umap_results <- add_patient_label(sc_3D_umap_results)
+max_projection_2D_sc_umap_results <- add_patient_label(max_projection_2D_sc_umap_results)
+middle_slice_2D_sc_umap_results <- add_patient_label(middle_slice_2D_sc_umap_results)
+
+patient_labels_df <- bind_rows(
+  sc_3D_umap_results, max_projection_2D_sc_umap_results, middle_slice_2D_sc_umap_results
+) %>%
+  distinct(Metadata_Biology_PatientTumor, Metadata_Biology_PatientTumorLabel)
+patient_color_palette_labeled <- setNames(
+  master_patient_palette[patient_labels_df$Metadata_Biology_PatientTumor],
+  patient_labels_df$Metadata_Biology_PatientTumorLabel
 )
-
-sc_3D_umap_results$Metadata_Biology_PatientTumorLabel <- patient_legend_labels[sc_3D_umap_results$Metadata_Biology_PatientTumor]
-max_projection_2D_sc_umap_results$Metadata_Biology_PatientTumorLabel <- patient_legend_labels[max_projection_2D_sc_umap_results$Metadata_Biology_PatientTumor]
-middle_slice_2D_sc_umap_results$Metadata_Biology_PatientTumorLabel <- patient_legend_labels[middle_slice_2D_sc_umap_results$Metadata_Biology_PatientTumor]
-
-patient_color_palette_labeled <- patient_color_palette
-names(patient_color_palette_labeled) <- patient_legend_labels[names(patient_color_palette)]
 
 plot_umap(
   data = sc_3D_umap_results,

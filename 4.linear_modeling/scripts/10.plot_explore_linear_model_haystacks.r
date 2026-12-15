@@ -74,8 +74,7 @@ add_page(p_volcano, 18, 14)
 # variates in the order they are described in the model of 3.linear_modeling_technical_vars, then what is left
 variate_levels <- c(
     "treatment", "cell_count", "organoid_count", "cell_per_organoid_count",
-    "manhattan_distance_from_center", "cell_x_position", "cell_y_position",
-    "cell_z_position", "cell_z_depth", "residual"
+    "cell_x_position", "cell_y_position", "cell_z_position", "cell_z_depth", "residual"
 )
 partition_long <- read_plot("5_variance_partition_by_profile", "partition_long") |>
     filter(profile %in% main_profiles) |>

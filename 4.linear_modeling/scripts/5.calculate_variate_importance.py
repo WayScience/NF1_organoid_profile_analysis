@@ -10,7 +10,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-from notebook_init_utils import init_notebook
+from notebook_init_utils import add_tumor_type, init_notebook
 
 warnings.filterwarnings("ignore")
 root_dir, in_notebook = init_notebook()
@@ -80,8 +80,8 @@ feature_term_hit_counts
 # * `per_patient_treatment`: one Venn + UpSet per patient x treatment.
 # * `per_patient`: one per patient, all treatments pooled.
 # * `per_treatment`: one per treatment, all patients pooled.
-# * `per_treatment_tumor_type`: one per treatment within each tumor type (`cNF` / `pNF` / `MPNST` / `Other`, looked up by patient id -- the same classification as `utils/r_plot_themes.r`'s `tumor_type_lookup`).
-# * `per_tumor_type`: one per tumor type (`cNF` / `pNF` / `MPNST` / `Other`), all patients and treatments pooled.
+# * `per_treatment_tumor_type`: one per treatment within each tumor type (the `Metadata_Biology_TumorType` column of the 3D profiles).
+# * `per_tumor_type`: one per tumor type, all patients and treatments pooled.
 #
 # The tables are saved to `variate_hit_venn_regions_all_scopes.parquet`, `variate_hit_upset_counts_all_scopes.parquet` and `variate_hit_set_sizes_all_scopes.parquet`, and plotted in `6.plot_variate_importance` (R / ggplot2).
 
@@ -96,7 +96,6 @@ technical_path = pathlib.Path(
 # a feature belongs to a variate group (model term) when it is a hit for that term
 CORE_TERMS = ["treatment", "cell_count", "organoid_count", "cell_per_organoid_count"]
 TECHNICAL_TERMS = CORE_TERMS + [
-    "manhattan_distance_from_center",
     "cell_x_position",
     "cell_y_position",
     "cell_z_position",
@@ -118,7 +117,7 @@ def load_technical_hits(path):
 
 
 def slim_hits(hits):
-    """Only the columns the plots need, plus tumor_type (cNF / pNF / MPNST / Other) looked up by patient id."""
+    """Only the columns the plots need, plus tumor_type (Metadata_Biology_TumorType)."""
     out = hits[["term", "patient", "treatment", "feature", "hit"]].copy()
     return out
 
@@ -185,7 +184,7 @@ def set_sizes(membership, terms):
 # In[5]:
 
 
-# every scope: the columns that define one Venn + UpSet pair. tumor_type = TUMOR_TYPE_DICT lookup by patient id
+# every scope: the columns that define one Venn + UpSet pair. tumor_type = Metadata_Biology_TumorType
 SCOPES = {
     "all_models": [],
     "per_patient_treatment": ["patient", "treatment"],

@@ -4,10 +4,12 @@
 # any caching that has been implemented
 # this refreshes the run for the repo with new runs
 
-set -euo pipefail
+# set -euo pipefail
 
 git_root=$(git rev-parse --show-toplevel) || { echo "Not inside a git repo" >&2; exit 1; }
 
+# Determine whether to delete all results and figures based on the first argument
+# to delete all results and figures, pass "true" as the first argument.
 DEL_ALL_RESULTS_AND_FIGURES=${1:-false}
 
 ARRAY_OF_DIRS_TO_DELETE=("results" "figures")

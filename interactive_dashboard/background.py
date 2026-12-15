@@ -114,7 +114,7 @@ SECTION_BACKGROUND = {
     ),
     "Patients & tumor manifestations": (
         "Every patient tumor sample screened, which platemap it ran on, and "
-        "its tumor manifestation (cNF, pNF, MPNST or Other). The chart shows "
+        "its tumor manifestation. The chart shows "
         "how many patients fall into each manifestation."
     ),
     # ---- 1.EDA ----
@@ -262,7 +262,7 @@ SECTION_BACKGROUND = {
         "percent of each patient's own DMSO control. The per-patient table has one "
         "row per patient and treatment; the summary table groups those by tumor "
         "type, with the number of patients and the mean, standard deviation, and "
-        "median. MPNST and Other have only two patients each, so treat their "
+        "median. Every type except cNF and pNF has a single patient, so treat their "
         "averages with caution."
     ),
     "Plate position (inner vs outer)": (

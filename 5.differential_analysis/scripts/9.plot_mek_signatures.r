@@ -53,7 +53,7 @@ pooled_group_labels <- c(
     across_tumor_types_shared = "Tumor type means",
     across_tumor_types_differ = "Between tumor types"
 )
-tumor_type_levels <- c("cNF", "pNF", "MPNST", "Other")
+tumor_type_levels <- names(tumor_type_palette)
 
 level_test_df <- read_parquet(level_test_path) %>%
     mutate(

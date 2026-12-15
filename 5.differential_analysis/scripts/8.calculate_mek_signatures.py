@@ -24,7 +24,7 @@
 # **Significance at four levels, per contrast and feature** (Benjamini-Hochberg q per compartment x mek_group x contrast x level x group):
 # - Within patient: one-sample t-test vs 0 over that patient's MEK condition wells (16 well-level values for "All MEKi", 2 for a single drug x dose group); for the comparator contrasts each MEK well minus the patient's comparator.
 # - Across patients: one-sample t-test vs 0 over the per-patient MEKi responses (patients are the replicates); identical to `feature_tests`'s numbers.
-# - Within tumor type: one-sample t-test vs 0 over the patient x MEK condition well values of every patient in that tumor type, pooled (MPNST and Other only have 2 patients, so patients alone are too few replicates; wells within a patient are not independent, so these p-values are optimistic).
+# - Within tumor type: one-sample t-test vs 0 over the patient x MEK condition well values of every patient in that tumor type, pooled (most tumor types have a single patient, so patients alone are too few replicates; wells within a patient are not independent, so these p-values are optimistic).
 # - Across tumor types (shared): one-sample t-test vs 0 over the tumor type means of the per-patient responses (is the effect shared by the tumor types?).
 # - Across tumor types (differ): one-way ANOVA of the per-patient responses between tumor types (does the effect depend on tumor type?).
 
@@ -195,8 +195,8 @@ def feature_tests(contrast_df: pd.DataFrame) -> pd.DataFrame:
             "frac_patients_same_sign": (np.sign(values) == np.sign(mean)).mean(),
         }
         tumor_type_means = block.groupby("Metadata_Biology_TumorType")["value"].mean()
-        for tumor_type in TUMOR_TYPES:
-            row[f"mean_{tumor_type}"] = tumor_type_means.get(tumor_type, np.nan)
+        for tumor_type, tumor_type_mean in tumor_type_means.items():
+            row[f"mean_{tumor_type}"] = tumor_type_mean
         rows.append(row)
     test_df = pd.DataFrame(rows)
     test_df["q"] = test_df.groupby("contrast")["p"].transform(bh_fdr)
@@ -455,7 +455,6 @@ MEK_GROUPS.update(
 )
 COMPARATORS = {"Staurosporine": "MEKi vs Staurosporine", "Digoxin": "MEKi vs Digoxin"}
 DMSO_CONTRAST = "MEKi vs DMSO"
-TUMOR_TYPES = ["cNF", "pNF", "MPNST", "Other"]
 
 
 # ## Contrasts and per-feature tests
@@ -548,11 +547,7 @@ top_columns = [
     "t",
     "q",
     "frac_patients_same_sign",
-    "mean_cNF",
-    "mean_pNF",
-    "mean_MPNST",
-    "mean_Other",
-]
+] + [col for col in feature_test_df.columns if col.startswith("mean_")]
 for (compartment, mek_group, contrast), block in feature_test_df.groupby(
     ["compartment", "mek_group", "contrast"]
 ):

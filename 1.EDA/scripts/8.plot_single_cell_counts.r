@@ -142,12 +142,13 @@ cell_counts_df$sc_or_organoid <- dplyr::case_when(
     TRUE ~ "other"
 )
 
-# tumor_type_lookup/tumor_type_palette live in utils/r_plot_themes.r. Set as
-# a factor with tumor_type_palette's level order (cNF, pNF, MPNST, Other) so
-# every downstream plot that uses this column for an axis or a fill/legend
+# The count tables carry no tumor-type column, so it is joined from the 3D
+# profiles. Set as a factor with the level order of tumor_type_palette
+# (utils/r_plot_themes.r) so every downstream plot that uses this column for an axis or a fill/legend
 # sorts consistently without needing its own explicit factor() call.
+cell_counts_df <- add_tumor_type(cell_counts_df, root_dir)
 cell_counts_df$Metadata_Biology_TumorType <- factor(
-    tumor_type_lookup[cell_counts_df$Metadata_Biology_PatientTumor],
+    cell_counts_df$Metadata_Biology_TumorType,
     levels = names(tumor_type_palette)
 )
 
@@ -201,11 +202,11 @@ organoid_cell_count_file_path <- file.path(root_dir, "1.EDA/results/cell_counts/
 organoid_cell_counts <- arrow::read_parquet(organoid_cell_count_file_path)
 organoid_cell_counts <- organoid_cell_counts %>% dplyr::filter(Metadata_Biology_PatientTumor != "NF0037_T1_CQ1")
 
-# tumor_type_lookup/tumor_type_palette live in utils/r_plot_themes.r; factor
-# level order (cNF, pNF, MPNST, Other) keeps every plot below consistently
-# ordered.
+# the level order of tumor_type_palette (utils/r_plot_themes.r) keeps every
+# plot below consistently ordered.
+organoid_cell_counts <- add_tumor_type(organoid_cell_counts, root_dir)
 organoid_cell_counts$Metadata_Biology_TumorType <- factor(
-    tumor_type_lookup[organoid_cell_counts$Metadata_Biology_PatientTumor],
+    organoid_cell_counts$Metadata_Biology_TumorType,
     levels = names(tumor_type_palette)
 )
 
@@ -261,7 +262,7 @@ parent_organoid_status_palette <- c(
 )
 
 # Distribution of cells with vs. without a parent organoid, faceted by
-# tumor type (one row each, cNF/pNF/MPNST/Other) with an added "Total" row
+# tumor type (one row each) with an added "Total" row
 # pooling all tumor types together.
 parentage_facet_order <- c(names(tumor_type_palette), "Total")
 cells_with_without_parent_organoid_density_df <- dplyr::bind_rows(
@@ -417,9 +418,9 @@ merged_df <- merged_df %>%
     filter(n_cells_2D_middle_slice <= 100) %>%
     filter(n_cells_2D_middle_n <= 100)
 
-# tumor_type_lookup/tumor_type_palette live in utils/r_plot_themes.r
+merged_df <- add_tumor_type(merged_df, root_dir)
 merged_df$Metadata_Biology_TumorType <- factor(
-    tumor_type_lookup[merged_df$Metadata_Biology_PatientTumor],
+    merged_df$Metadata_Biology_TumorType,
     levels = names(tumor_type_palette)
 )
 

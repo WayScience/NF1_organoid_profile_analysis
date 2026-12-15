@@ -16,7 +16,6 @@
 # In[1]:
 
 
-import logging
 import pathlib
 import warnings
 from typing import Union
@@ -30,8 +29,6 @@ from tqdm.std import TqdmExperimentalWarning
 
 warnings.filterwarnings("ignore", category=TqdmExperimentalWarning)
 
-logging.getLogger("copairs").setLevel(logging.WARNING)
-
 root_dir, in_notebook = init_notebook()
 if in_notebook:
     import tqdm.notebook as tqdm
@@ -39,11 +36,12 @@ else:
     import tqdm
 
 
-# In[ ]:
+# In[2]:
 
 
 REFERENCE_COL = "reference_index"
 PATIENT_COL = "Metadata_patient"
+
 
 # In[3]:
 

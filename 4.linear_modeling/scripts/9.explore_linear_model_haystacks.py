@@ -49,7 +49,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from notebook_init_utils import init_notebook
+from notebook_init_utils import TUMOR_TYPE_ORDER, add_tumor_type, init_notebook
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.stats import fisher_exact, kruskal, spearmanr
 from statsmodels.stats.multitest import multipletests
@@ -82,22 +82,6 @@ def save_plot_data(name, **frames):
             plot_data_path / f"{name}__{key}.parquet", index=False
         )
 
-
-# patient -> tumor type, matching utils/r_plot_themes.r's tumor_type_lookup
-tumor_type_dict = {
-    "NF0014_T1": "cNF",
-    "NF0014_T2": "pNF",
-    "NF0016_T1": "pNF",
-    "NF0018_T6": "cNF",
-    "NF0021_T1": "cNF",
-    "NF0030_T1": "Other",
-    "NF0035_T1": "cNF",
-    "NF0037_T1": "cNF",
-    "NF0040_T1": "Other",
-    "NF0055_T1": "pNF",
-    "SARCO219_T2": "MPNST",
-    "SARCO361_T1": "MPNST",
-}
 
 # profile key -> technical-covariate model file (treatment + every technical covariate)
 profile_files = {
@@ -155,7 +139,9 @@ def load_results(file_name):
     # the technical model names the treatment term after the raw column
     df["term"] = df["term"].replace({"Metadata_Experiment_Treatment": "treatment"})
     df = df[keep_cols].copy()
-    df["tumor_type"] = df["patient"].map(tumor_type_dict)
+    df = add_tumor_type(
+        df, root_dir, patient_col="patient", tumor_type_col="tumor_type"
+    )
     df["dose"] = df["treatment"].str.rsplit("_", n=1).str[-1]
     df["channel_label"] = df["Channel"].fillna("none")
     df["compartment_label"] = df["Compartment"].fillna("adjacent")
@@ -795,7 +781,9 @@ for p in main_profiles:
     var = (s**2 / (s**2).sum())[:2] * 100
     meta = pd.DataFrame(m.index.tolist(), columns=["patient", "treatment"])
     meta["drug"] = meta["treatment"].str.rsplit("_", n=1).str[0]
-    meta["tumor_type"] = meta["patient"].map(tumor_type_dict)
+    meta = add_tumor_type(
+        meta, root_dir, patient_col="patient", tumor_type_col="tumor_type"
+    )
     meta["PC1"], meta["PC2"] = pcs[:, 0], pcs[:, 1]
     meta["PC1_var_pct"], meta["PC2_var_pct"] = var[0], var[1]
     meta.assign(profile=p).to_parquet(
@@ -920,7 +908,7 @@ agg_concordance
 
 # ## 13. Which technical covariates matter?
 #
-# *The models include well position / distance-from-center / depth covariates on
+# *The models include object position / depth covariates on
 # top of the cell and organoid counts. Which covariate terms explain variance and
 # reach significance?*
 
@@ -1081,7 +1069,7 @@ save_plot_data(
 
 # ## 16. Tumor-type-specific responses
 #
-# *Do cNF, pNF, MPNST and "Other" tumors respond to different drugs and
+# *Do the tumor types respond to different drugs and
 # different parts of feature space?*
 
 # In[29]:
@@ -1525,7 +1513,7 @@ feat_count.loc[feat_count["n_hits"] >= 3].sort_values("frac_treatment_driven").h
 #
 # *For each (treatment, feature): does the coefficient differ between
 # tumor types (Kruskal-Wallis on per-patient coefficients)? Is the hit confined
-# to one tumor type, and which type is the outlier?* With 2-5 patients per tumor
+# to one tumor type, and which type is the outlier?* With 1-4 patients per tumor
 # type the tests are underpowered, so the effect (`delta`) and the hit-based
 # specificity flag matter more than the p-value.
 #
@@ -1644,7 +1632,7 @@ for p in main_profiles:
                 f"{r['drug']} | {r['treatment'].rsplit('_', 1)[-1]} | {r['feature']}"
             )
             rows.append(m)
-        heat = pd.DataFrame(rows).reindex(columns=["cNF", "pNF", "MPNST", "Other"])
+        heat = pd.DataFrame(rows).reindex(columns=TUMOR_TYPE_ORDER)
         tumor_specificity_heat_frames.append(
             heat.rename_axis("pair")
             .reset_index()

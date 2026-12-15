@@ -34,6 +34,7 @@ find_git_root <- function() {
 # Find the Git root directory
 root_dir <- find_git_root()
 source(file.path(root_dir, "utils", "r_plot_themes.r"))
+source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 
 correlation_dir <- file.path(root_dir, "1.EDA", "results", "correlation")
 figures_dir <- file.path(root_dir, "1.EDA", "figures", "correlation_heatmaps")
@@ -62,7 +63,7 @@ build_heatmap <- function(mat, treatment, patient = NULL, tumor_type = NULL, clu
     # bar with no information. When cluster = FALSE, rows/columns are
     # instead sorted by tumor type (if given), then patient (if given), then
     # treatment -- patient IDs aren't grouped by tumor type (e.g. NF0014_T1
-    # is cNF but NF0014_T2 is pNF), so tumor type needs its own sort key.
+    # is Neurofibroma but NF0014_T2 is pNF), so tumor type needs its own sort key.
     n <- nrow(mat)
     perm <- seq_len(n)
     if (!cluster) {
@@ -198,7 +199,7 @@ page_size_for <- function(max_n) {
 
 pairs_df <- arrow::read_parquet(file.path(correlation_dir, "2D_sc_correlation_pairs.parquet"))
 samples_df <- arrow::read_parquet(file.path(correlation_dir, "2D_sc_correlation_samples.parquet"))
-samples_df$Metadata_Biology_TumorType <- tumor_type_lookup[samples_df$Metadata_Biology_PatientTumor]
+samples_df <- add_tumor_type(samples_df, root_dir)
 
 slice_display_names <- c(
     max_projection = "Max Projection",
@@ -252,7 +253,7 @@ for (profile_type in names(profile_type_labels)) {
 
 pairs_df_3d <- arrow::read_parquet(file.path(correlation_dir, "3D_sc_correlation_pairs.parquet"))
 samples_df_3d <- arrow::read_parquet(file.path(correlation_dir, "3D_sc_correlation_samples.parquet"))
-samples_df_3d$Metadata_Biology_TumorType <- tumor_type_lookup[samples_df_3d$Metadata_Biology_PatientTumor]
+samples_df_3d <- add_tumor_type(samples_df_3d, root_dir)
 
 variant_display_names_3d <- c(
     nucleocentric_morphem_norm = "Nucleocentric Morphem Norm",
@@ -341,7 +342,8 @@ for (variant in names(variant_display_names)) {
     variant_rows <- matrices_dataset %>%
         filter(variant == !!variant) %>%
         arrange(patient) %>%
-        collect()
+        collect() %>%
+        add_tumor_type(root_dir, patient_col = "patient")
 
     # n_samples alone (no matrix reconstruction) is enough to size the page
     # up front, so heatmaps can be drawn one at a time below instead of
@@ -363,7 +365,7 @@ for (variant in names(variant_display_names)) {
         mat <- reconstruct_from_flat(row$correlation[[1]], n)
         treatment <- unlist(row$treatment[[1]])
         patient_id <- row$patient[[1]]
-        tumor_type <- tumor_type_lookup[[patient_id]]
+        tumor_type <- row$Metadata_Biology_TumorType[[1]]
         title <- paste0("3D sc_fs (", variant_label, ") - ", patient_id, " - ", tumor_type)
         ht <- build_heatmap(mat, treatment, cluster = TRUE, title = title)
         # See the comment in save_heatmaps_pdf() (c5_helpers) -- draw()'s
