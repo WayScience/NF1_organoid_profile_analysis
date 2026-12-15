@@ -6,7 +6,7 @@
 #
 # **Test cells are the real model's test cells, not shuffled.** Real models are scored again here with the same code, and checked against the scores saved by `9` and `11`.
 #
-# - Cytotoxic and MEKi models: PR AUC, F1 and balanced accuracy, treated vs. DMSO.
+# - Cytotoxic and MEKi models: PR AUC, F1 and balanced accuracy, treated vs. DMSO, and the precision-recall curve of every real and shuffled model (all patients' test cells pooled).
 # - One-vs-DMSO models: scored as a group on their own class, as in `9`: `p_predicted` and `mean_probability`. Each model scores every test cell of its patients, and the models of a task and scope that share a shuffle number call each cell together, so a shuffled score is that of a group of models that all learned nothing.
 #
 # An elastic net can keep no feature at all when the features are shuffled. It then gives every cell a probability of 0.5: it has the no-skill F1, and never calls a cell its class.
@@ -21,6 +21,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 from notebook_init_utils import init_notebook
+from sklearn.metrics import average_precision_score, precision_recall_curve
 from tqdm import tqdm
 from tqdm.notebook import tqdm as tqdm_notebook
 from treatment_model_utils import (
@@ -67,6 +68,7 @@ model_results_dir = paths["model_results"]
 scope_metrics_path = model_results_dir / "scope_comparison_metrics.parquet"
 performance_path = model_results_dir / "one_vs_dmso_performance.parquet"
 shuffled_metrics_path = model_results_dir / "shuffled_model_metrics.parquet"
+shuffled_pr_curve_path = model_results_dir / "shuffled_pr_curve_points.parquet"
 
 PATIENT_COL = "Metadata_Biology_PatientTumor"
 # the columns that define a one-vs-DMSO model's classes
@@ -134,6 +136,32 @@ def binary_metric_rows(scored: list[dict]) -> list[dict]:
     ]
 
 
+def binary_pr_curve_rows(scored: list[dict]) -> pd.DataFrame:
+    """Precision-recall curve of the real model and of every shuffle.
+
+    All patients' test cells pooled, as for the pooled scores above.
+    ``no_skill`` is the share of treated cells (precision of a random model).
+    """
+    y_true = np.concatenate([result["y_true"] for result in scored])
+    probs = np.concatenate([result["probs"] for result in scored], axis=1)
+    parts = []
+    for i, prob in enumerate(probs):
+        precision, recall, _ = precision_recall_curve(y_true, prob)
+        parts.append(
+            pd.DataFrame(
+                {
+                    "Metadata_shuffle": i - 1,
+                    "recall": recall,
+                    "precision": precision,
+                    "average_precision": average_precision_score(y_true, prob),
+                    "no_skill": y_true.mean(),
+                    "n_cells": len(y_true),
+                }
+            )
+        )
+    return pd.concat(parts, ignore_index=True)
+
+
 def one_vs_dmso_metrics(scored_models: dict) -> pd.DataFrame:
     """Group scores of every one-vs-DMSO model, real and per shuffle.
 
@@ -173,10 +201,14 @@ model_paths = [
     path
     for path in model_dir.rglob("*.pt")  # real and shuffled models
 ]
-use_cached = is_cached([shuffled_metrics_path], inputs=[*cache_inputs, *model_paths])
+use_cached = is_cached(
+    [shuffled_metrics_path, shuffled_pr_curve_path],
+    inputs=[*cache_inputs, *model_paths],
+)
 if use_cached:
     print("Using saved scores (set TREATMENT_MODEL_FORCE_RERUN=1 to rescore)")
     metrics_df = pd.read_parquet(shuffled_metrics_path)
+    pr_curve_df = pd.read_parquet(shuffled_pr_curve_path)
 else:
     features, cells, _ = load_split_cells(
         pathlib.Path(root_dir), PROFILE_SET, feature_splits=("test",)
@@ -210,6 +242,21 @@ else:
     )
     metrics_df["Metadata_features"] = np.where(
         metrics_df["Metadata_shuffle"] < 0, "real", "shuffled"
+    )
+    pr_curve_df = pd.concat(
+        [
+            binary_pr_curve_rows(scored).assign(**dict(zip(KEY_COLS, key)))
+            for key, scored in scored_models.items()
+            if key[0] == "binary"
+        ],
+        ignore_index=True,
+    ).assign(
+        Metadata_split="test",
+        Metadata_profile_set=PROFILE_SET,
+        Metadata_model_family=MODEL_FAMILY,
+    )
+    pr_curve_df["Metadata_features"] = np.where(
+        pr_curve_df["Metadata_shuffle"] < 0, "real", "shuffled"
     )
 
 
@@ -255,6 +302,7 @@ print(f"{n_checked} real scores match the saved ones")
 
 if not use_cached:
     metrics_df.to_parquet(shuffled_metrics_path, index=False)
+    pr_curve_df.to_parquet(shuffled_pr_curve_path, index=False)
 
 
 # In[ ]:

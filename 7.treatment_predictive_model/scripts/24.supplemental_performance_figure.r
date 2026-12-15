@@ -84,8 +84,10 @@ model_panels <- unname(Map(function(task, metric) {
 }, panel_grid$task, panel_grid$metric))
 panel_cross_test <- plot_cross_test_heatmap(
     read_parquet(cross_test_path), "treatment", "all_patients", "mean_probability", base_size = base_size,
-    title = "Treatment + dose models tested on every treatment (black outline: trained on)"
-) + labs(subtitle = paste0(model_score_notes[["mean_probability"]], ". ", model_no_skill_notes[["mean_probability"]]))
+    title = "Treatment + dose models tested on every treatment"
+) + labs(subtitle = paste0(
+    "Black outline: the treatment + dose the model was trained to detect\n",
+    model_score_notes[["mean_probability"]], ". ", model_no_skill_notes[["mean_probability"]]))
 
 width <- 30
 height <- 52

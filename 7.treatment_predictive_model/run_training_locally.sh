@@ -1,8 +1,8 @@
 #!/bin/bash
 # Train, evaluate and plot every model of 7.treatment_predictive_model.
 #
-# All models of every profile set are trained first (steps 0-4 and 29). Testing
-# and plotting (all other steps) start only if every training step succeeded.
+# All models of every profile set are trained first (steps 0-5). Testing and
+# plotting (all other steps) start only if every training step succeeded.
 #
 # Full retraining takes many hours on the GPU. Run it detached so it survives
 # closing the terminal, with a log (from the git root):
@@ -28,16 +28,25 @@ if ! command -v uvr >/dev/null 2>&1; then
     exit 1
 fi
 
-# regenerate scripts/ from notebooks/ so the mirrored .py/.r files never drift
-uv run jupyter nbconvert --to=script \
+# regenerate scripts/ from notebooks/ so the mirrored .py/.r files never drift;
+# a failed conversion would leave stale scripts, so stop
+if ! uv run jupyter nbconvert --to=script \
     --FilesWriter.build_directory="$module_dir/scripts/" \
-    "$module_dir"/notebooks/*.ipynb
+    "$module_dir"/notebooks/*.ipynb; then
+    echo "Error: could not convert the notebooks to scripts."
+    exit 1
+fi
+# nbconvert leaves trailing whitespace and a final blank line; strip them so
+# the scripts match the committed (linted) ones
+for script in "$module_dir"/scripts/*.py "$module_dir"/scripts/*.r; do
+    sed -i -e 's/[[:space:]]*$//' -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$script"
+done
 
 # Model families: every classifier exists as an MLP (PyTorch, tuned with Optuna;
 # utils/src/treatment_model_utils/mlp.py) and as an elastic net (logistic
-# regression with an L1 + L2 penalty, also solved in PyTorch on the GPU;
+# regression with an L1 + L2 penalty, fit with scikit-learn on the CPU;
 # elastic_net.py), trained on the same cells with the same random-cell CV
-# folds. The elastic nets give the feature importances (14, 15).
+# folds. The elastic nets give the feature importances (17-21).
 #
 # Split: every model uses single-cell profiles (none are aggregated) and one
 # random 70/30 train/test split per profile set, stratified by patient +
@@ -48,7 +57,9 @@ uv run jupyter nbconvert --to=script \
 # and evaluate/infer steps reuse saved predictions that are newer than their
 # models (see utils/src/treatment_model_utils/caching.py). Run with
 # TREATMENT_MODEL_FORCE_RERUN=1 to retrain and rescore everything, e.g. after
-# the profile files change.
+# the profile files change or the model code changes: a saved model is kept
+# by its file date alone, and a file of an older model format
+# (model_io.FORMAT_VERSION) is refused when it is loaded.
 #
 # Profile (featurization) sets: every per-set step runs once per set (see
 # utils/src/treatment_model_utils/profile_sets.py). Figure 5 and its
@@ -100,7 +111,7 @@ test_steps=(
     # per-patient vs. all-patient models
     12.compile_scope_comparison.py
     13.plot_scope_comparison.r
-    # shuffled-feature baselines (drawn by 18, 20, 23, 25)
+    # shuffled-feature baselines (drawn by 24, 26, 29, 30-31)
     14.evaluate_shuffled_models.py
     # all-patient models on patients they never saw
     15.evaluate_leave_one_patient_out.py

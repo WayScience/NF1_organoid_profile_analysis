@@ -137,6 +137,93 @@ control_plots <- unname(Map(function(score_name, family) plot_real_vs_shuffled(
 ), control_pages$score_name, control_pages$family))
 control_plots
 
+options(repr.plot.width = 14, repr.plot.height = 12)
+pr_curve_df <- bind_rows(lapply(names(model_family_labels), function(family) {
+    read_shuffled_metrics(
+        module_dir, names(profile_set_labels), family, file_name = "shuffled_pr_curve_points.parquet"
+    )
+})) %>%
+    mutate(
+        profile_label = factor(
+            unname(profile_set_labels[Metadata_profile_set]), levels = unname(profile_set_labels)
+        ),
+        scope_label = relabel_scope(Metadata_model_scope),
+        group_label = factor(unname(task_labels[Metadata_task]), levels = unname(task_labels))
+    )
+pr_label_df <- pr_curve_df %>%
+    distinct(
+        Metadata_model_family, Metadata_profile_set, scope_label, group_label,
+        Metadata_features, Metadata_shuffle, average_precision, no_skill
+    ) %>%
+    group_by(
+        Metadata_model_family, Metadata_profile_set, scope_label, group_label, Metadata_features
+    ) %>%
+    summarise(
+        average_precision = mean(average_precision), no_skill = first(no_skill), n_curves = n(),
+        .groups = "drop"
+    ) %>%
+    tidyr::pivot_wider(
+        id_cols = c(Metadata_model_family, Metadata_profile_set, scope_label, group_label, no_skill),
+        names_from = Metadata_features, values_from = c(average_precision, n_curves)
+    ) %>%
+    mutate(label = sprintf(
+        "PR AUC, real: %.2f\nshuffled (mean of %d): %.2f\nno skill: %.2f",
+        average_precision_real, n_curves_shuffled, average_precision_shuffled, no_skill
+    ))
+
+plot_pr_real_vs_shuffled <- function(curve_df, label_df, title) {
+    (
+        ggplot(curve_df, aes(x = recall, y = precision, group = Metadata_shuffle))
+        + geom_hline(
+            data = label_df, aes(yintercept = no_skill), linetype = "dashed", colour = "grey40"
+        )
+        + geom_line(
+            data = filter(curve_df, Metadata_features == "shuffled"),
+            colour = "grey60", linewidth = 0.6, alpha = 0.8
+        )
+        + geom_line(
+            data = filter(curve_df, Metadata_features == "real"),
+            aes(colour = profile_label), linewidth = 1.6
+        )
+        + geom_label(
+            data = label_df, aes(x = 0.03, y = 0.03, label = label),
+            hjust = 0, vjust = 0, size = base_size / 3.5, linewidth = 0, fill = "white",
+            inherit.aes = FALSE
+        )
+        + scale_colour_manual(values = profile_set_palette, guide = "none")
+        + facet_grid(
+            scope_label ~ group_label, labeller = labeller(scope_label = label_wrap_gen(16))
+        )
+        + coord_equal(xlim = c(0, 1), ylim = c(0, 1))
+        + labs(
+            x = "Recall", y = "Precision", title = title,
+            subtitle = paste0(
+                "Coloured: real features. Grey: same models refit on shuffled features ",
+                "(one line per shuffle)\nAll patients' test cells pooled. ",
+                "Dashed: no-skill precision (share of treated cells)"
+            )
+        )
+        + theme_manuscript(base_size = base_size)
+        + theme(
+            strip.text = element_text(face = "bold"),
+            plot.subtitle = element_text(size = base_size * 0.8)
+        )
+    )
+}
+
+pr_pages <- pr_curve_df %>%
+    distinct(Metadata_model_family, Metadata_profile_set, profile_label) %>%
+    arrange(match(Metadata_model_family, names(model_family_labels)), profile_label)
+pr_plots <- unname(Map(function(family, profile_set, profile_label) plot_pr_real_vs_shuffled(
+    filter(pr_curve_df, Metadata_model_family == family, Metadata_profile_set == profile_set),
+    filter(pr_label_df, Metadata_model_family == family, Metadata_profile_set == profile_set),
+    paste0(
+        "Cytotoxic and MEKi models (", model_family_labels[[family]], ", ", profile_label,
+        "): real vs. shuffled features"
+    )
+), pr_pages$Metadata_model_family, pr_pages$Metadata_profile_set, as.character(pr_pages$profile_label)))
+pr_plots
+
 options(repr.plot.width = 18, repr.plot.height = 12)
 one_vs_dmso_df <- scores_df %>%
     filter(Metadata_model_type == "one_vs_dmso", Metadata_Biology_PatientTumor == "pooled") %>%
@@ -162,7 +249,7 @@ one_vs_dmso_plots
 
 save_plots_pdf(
     lapply(
-        c(control_plots, one_vs_dmso_plots), add_provenance, size = 11,
+        c(control_plots, pr_plots, one_vs_dmso_plots), add_provenance, size = 11,
         profile_sets = drawn_profile_sets
     ),
     output_pdf_path,

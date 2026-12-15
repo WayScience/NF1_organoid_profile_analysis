@@ -675,7 +675,7 @@ plot_cross_test_heatmap <- function(
 plot_target_confusion <- function(
     confusion_df, scope = "all_patients", base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
-    #' True target (rows) against the target the target models together call
+    #' True target (rows) against the target the target models together predict for
     #' each test cell (columns), from 10.evaluate_one_vs_dmso_models. Rows add
     #' up to 1; the diagonal (black outline) is each target's
     #' P(predicted as class). Same fill scale as the other score heatmaps.
@@ -704,7 +704,7 @@ plot_target_confusion <- function(
             name = "Share of\nthe true\ntarget's\ncells\n", guide = guide_colourbar(barheight = unit(2.2, "in"))
         )
         + scale_colour_identity()
-        + labs(x = "Called target", y = "True target", title = title)
+        + labs(x = "Predicted", y = "True label", title = title)
         + theme_manuscript(base_size = base_size, x_text = "angled")
         + theme(panel.grid = element_blank(), plot.subtitle = element_text(size = base_size * 0.8))
     )
@@ -928,12 +928,16 @@ plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um =
     )
 }
 
-read_shuffled_metrics <- function(module_dir, profile_sets, family = "mlp") {
+read_shuffled_metrics <- function(
+    module_dir, profile_sets, family = "mlp", file_name = "shuffled_model_metrics.parquet"
+) {
     #' Test scores of every real model of a family and its shuffled-feature
     #' versions (14.evaluate_shuffled_models), for the given profile sets.
-    #' Sets that have not been run yet are reported and left out.
+    #' Pass file_name = "shuffled_pr_curve_points.parquet" for the cytotoxic
+    #' and MEKi models' precision-recall curves. Sets that have not been run
+    #' yet are reported and left out.
     paths <- setNames(
-        file.path(module_path(module_dir, "model_results"), profile_sets, family, "shuffled_model_metrics.parquet"),
+        file.path(module_path(module_dir, "model_results"), profile_sets, family, file_name),
         profile_sets
     )
     missing <- profile_sets[!file.exists(paths)]

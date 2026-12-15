@@ -19,7 +19,8 @@ from .mlp import TorchMLPClassifier, _BatchedMLP, build_mlp_pipeline, hidden_lay
 from .shuffling import ShuffledElasticNets, ShuffledMLPs
 
 MODEL_SUFFIX = ".pt"
-FORMAT_VERSION = 2
+# 3: MLPs stored as stacked torch.nn.Sequential state (torch.vmap)
+FORMAT_VERSION = 3
 SAVED_KEYS = {"model", "hparam_search"}
 # fitted arrays of an elastic net
 ELASTIC_NET_ARRAYS = ("coef_", "mean_", "scale_", "cv_coefs_")
@@ -71,7 +72,6 @@ def _unpack_network(
         activation=hparams["activation"],
         batch_norm=hparams["batch_norm"],
         dropout=hparams["dropout"],
-        generator=torch.Generator(),
         device=torch.device("cpu"),
     )
     network.load_state_dict(state_dict)
@@ -116,7 +116,10 @@ def _save(contents: dict, path: pathlib.Path) -> None:
 def _load(path: pathlib.Path) -> dict:
     contents = torch.load(path, map_location="cpu", weights_only=True)
     if contents["format_version"] != FORMAT_VERSION:
-        raise ValueError(f"Unknown model format {contents['format_version']!r}")
+        raise ValueError(
+            f"Model format {contents['format_version']!r} is not the current "
+            f"{FORMAT_VERSION}: retrain with TREATMENT_MODEL_FORCE_RERUN=1"
+        )
     return contents
 
 

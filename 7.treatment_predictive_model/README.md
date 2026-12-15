@@ -127,19 +127,19 @@ Where the elastic net does as well, its importances summarize what can be predic
 
 ## How a model is trained
 
-Both families are trained in PyTorch, on the GPU if there is one, with a class-balanced loss.
+Both families use a class-balanced loss. The MLPs are trained in PyTorch, on the GPU if there is one; the elastic nets are fit with scikit-learn's `LogisticRegression` (`saga` solver) on the CPU.
 Both are tuned by ROC AUC in the same 3-fold cross-validation on random train cells, and refit on all train cells.
 Location, object ID and neighbor features are dropped.
 
 | | MLP (`mlp.py`) | Elastic net (`elastic_net.py`) |
 |---|---|---|
-| Model | 1-3 hidden layers | Logistic regression with an L1 + L2 penalty |
+| Model | 1-3 hidden layers | Logistic regression with an L1 + L2 penalty (scikit-learn) |
 | Feature scaling | None: the profiles are already normalized | Z-scored on the model's own train cells, so that coefficients can be compared |
 | Tuned | Depth, width, dropout, batch norm, activation, optimizer, learning rate, momentum, weight decay, batch size | Penalty strength `alpha` (20 values), `l1_ratio` (0.1, 0.5, 0.9, 1) |
 | Search | 50 Optuna trials | All 80 combinations |
 | Training length | Up to 1000 epochs with early stopping; the final model uses the median best epoch of its folds | Until the solver converges; penalties that do not converge in every fold are not chosen |
 
-Both files are in `utils/src/treatment_model_utils/`. Seeds are fixed, and PyTorch runs with deterministic algorithms for the MLPs; the elastic net has a single solution that does not depend on a seed.
+Both files are in `utils/src/treatment_model_utils/`. Seeds are fixed, and PyTorch runs with deterministic algorithms for the MLPs; the elastic net's solver is seeded too.
 
 Models are saved as `.pt` files that hold only tensors and plain values, and are read with `load_model` (`weights_only=True`). Do not save models with joblib or pickle.
 

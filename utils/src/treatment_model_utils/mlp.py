@@ -3,8 +3,7 @@
 Every classifier in the module (treated vs. DMSO, per patient or across all
 patients) is a scikit-learn ``Pipeline`` with a single
 ``TorchMLPClassifier`` step: a feed-forward network trained in PyTorch, on the
-GPU when one is available. Features are **not** re-scaled: every profile set
-is already normalized upstream (median feature SD ~1).
+GPU when one is available. Features are not re-scaled.
 
 Hyperparameters (depth, width, dropout, batch norm, activation, optimizer,
 learning rate, momentum, weight decay, batch size) are tuned with Optuna. Each
@@ -24,15 +23,17 @@ the CV folds, on the same schedule. Unpromising trials are stopped early by
 Optuna's ``MedianPruner``.
 
 Speed: the networks are small, so fitting them one at a time leaves the GPU
-idle. Instead, the CV fold models of a trial are trained at once as one
-batched network (every layer holds one weight matrix per fold and runs as a
-batched matmul); each fold has its own data, mini-batches, early stopping, and
-optimizer state, so this equals fitting the folds one by one.
+idle. Instead, the CV fold models of a trial are trained at once with
+``torch.vmap``; each fold has its own data, mini-batches, dropout masks, early
+stopping, and optimizer state, so this equals fitting the folds one by one.
+Trials are not batched: they differ in architecture, and TPE picks each trial
+from the scores of the earlier ones.
 
 Reproducibility: seeds are fixed (per trial) and PyTorch runs with
 deterministic algorithms, so reruns give the same models.
 """
 
+import copy
 import math
 import os
 
@@ -92,10 +93,10 @@ PRUNER_WARMUP_EPOCHS = 30
 # cells per forward pass when scoring (bounds GPU memory)
 SCORING_CHUNK = 8192
 
-ACTIVATION_FNS = {
-    "relu": torch.nn.functional.relu,
-    "gelu": torch.nn.functional.gelu,
-    "silu": torch.nn.functional.silu,
+ACTIVATION_MODULES = {
+    "relu": torch.nn.ReLU,
+    "gelu": torch.nn.GELU,
+    "silu": torch.nn.SiLU,
 }
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -118,12 +119,31 @@ def hidden_layer_sizes(n_layers: int, first_layer_width: int) -> list[int]:
     ]
 
 
-class _BatchedMLP(torch.nn.Module):
-    """``n_models`` independent MLPs of the same architecture, run at once.
+def _make_mlp(
+    n_features: int,
+    n_classes: int,
+    hidden_sizes: list[int],
+    activation: str,
+    batch_norm: bool,
+    dropout: float,
+) -> torch.nn.Sequential:
+    """One MLP: [Linear -> (BatchNorm) -> activation -> Dropout] x n, Linear."""
+    layers = []
+    sizes = [n_features, *hidden_sizes]
+    for n_in, n_out in zip(sizes[:-1], sizes[1:], strict=True):
+        layers.append(torch.nn.Linear(n_in, n_out))
+        if batch_norm:
+            layers.append(torch.nn.BatchNorm1d(n_out))
+        layers.extend([ACTIVATION_MODULES[activation](), torch.nn.Dropout(dropout)])
+    return torch.nn.Sequential(*layers, torch.nn.Linear(sizes[-1], n_classes))
 
-    Every layer stores one weight matrix per model, so a forward pass on
-    inputs of shape (n_models, n_cells, n_features) is a batched matmul. Batch
-    norm statistics, dropout masks, and gradients are all per model.
+
+class _BatchedMLP(torch.nn.Module):
+    """``n_models`` independent MLPs of one architecture, run with ``torch.vmap``.
+
+    The models' parameters and buffers are stacked along a leading model
+    dimension (``torch.func.stack_module_state``); the forward pass maps one
+    stateless copy of the architecture over them.
     """
 
     def __init__(
@@ -135,82 +155,61 @@ class _BatchedMLP(torch.nn.Module):
         activation: str,
         batch_norm: bool,
         dropout: float,
-        generator: torch.Generator,
         device: torch.device,
     ):
         super().__init__()
-        self.activation = activation
-        self.batch_norm = batch_norm
-        self.dropout = dropout
-        self.bn_momentum = 0.1
-        self.bn_eps = 1e-5
-        sizes = [n_features, *hidden_sizes, n_classes]
-        self.weights = torch.nn.ParameterList()
-        self.biases = torch.nn.ParameterList()
-        self.bn_scales = torch.nn.ParameterList()
-        self.bn_shifts = torch.nn.ParameterList()
-        for layer, (n_in, n_out) in enumerate(zip(sizes[:-1], sizes[1:], strict=True)):
-            # nn.Linear's default init: U(-1/sqrt(fan_in), 1/sqrt(fan_in))
-            bound = 1 / math.sqrt(n_in)
-            weight = torch.empty(n_models, n_in, n_out, device=device)
-            bias = torch.empty(n_models, 1, n_out, device=device)
-            weight.uniform_(-bound, bound, generator=generator)
-            bias.uniform_(-bound, bound, generator=generator)
-            self.weights.append(torch.nn.Parameter(weight))
-            self.biases.append(torch.nn.Parameter(bias))
-            if batch_norm and layer < len(hidden_sizes):
-                shape = (n_models, 1, n_out)
-                self.bn_scales.append(
-                    torch.nn.Parameter(torch.ones(shape, device=device))
-                )
-                self.bn_shifts.append(
-                    torch.nn.Parameter(torch.zeros(shape, device=device))
-                )
-                self.register_buffer(
-                    f"running_mean_{layer}", torch.zeros(shape, device=device)
-                )
-                self.register_buffer(
-                    f"running_var_{layer}", torch.ones(shape, device=device)
-                )
+        models = [
+            _make_mlp(
+                n_features, n_classes, hidden_sizes, activation, batch_norm, dropout
+            )
+            for _ in range(n_models)
+        ]
+        params, buffers = torch.func.stack_module_state(models)
+        # stateless architecture, kept out of the state_dict
+        object.__setattr__(self, "_template", copy.deepcopy(models[0]).to("meta"))
+        self._param_names = tuple(params)
+        self._buffer_names = tuple(buffers)
+        # weight decay applies to the Linear weights only
+        self._decayed_names = tuple(
+            f"{name}.weight"
+            for name, module in models[0].named_modules()
+            if isinstance(module, torch.nn.Linear)
+        )
+        for name, value in params.items():
+            self.register_parameter(
+                self._key(name), torch.nn.Parameter(value.detach().to(device))
+            )
+        for name, value in buffers.items():
+            self.register_buffer(self._key(name), value.to(device))
 
-    @property
-    def n_hidden(self) -> int:
-        return len(self.weights) - 1
+    @staticmethod
+    def _key(name: str) -> str:
+        return "state_" + name.replace(".", "_")
 
-    def forward(
-        self, x: torch.Tensor, generator: torch.Generator | None = None
-    ) -> torch.Tensor:
+    def parameter_groups(self) -> tuple[list, list]:
+        """(Linear weights, all other parameters)."""
+        decayed = [getattr(self, self._key(n)) for n in self._decayed_names]
+        other = [
+            getattr(self, self._key(n))
+            for n in self._param_names
+            if n not in self._decayed_names
+        ]
+        return decayed, other
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Logits (n_models, n_cells, n_classes).
 
         ``x`` is (n_models, n_cells, n_features), or (n_cells, n_features) to
         score the same cells with every model.
         """
-        act = ACTIVATION_FNS[self.activation]
-        h = x
-        for layer in range(self.n_hidden):
-            h = torch.matmul(h, self.weights[layer]) + self.biases[layer]
-            if self.batch_norm:
-                running_mean = getattr(self, f"running_mean_{layer}")
-                running_var = getattr(self, f"running_var_{layer}")
-                if self.training:
-                    mean = h.mean(dim=1, keepdim=True)
-                    var = h.var(dim=1, unbiased=False, keepdim=True)
-                    with torch.no_grad():
-                        n = h.shape[1]
-                        running_mean.lerp_(mean, self.bn_momentum)
-                        running_var.lerp_(var * n / max(n - 1, 1), self.bn_momentum)
-                else:
-                    mean, var = running_mean, running_var
-                h = (h - mean) * torch.rsqrt(var + self.bn_eps)
-                h = h * self.bn_scales[layer] + self.bn_shifts[layer]
-            h = act(h)
-            if self.training and self.dropout > 0:
-                keep = (
-                    torch.rand(h.shape, device=h.device, generator=generator)
-                    >= self.dropout
-                )
-                h = h * keep / (1 - self.dropout)
-        return torch.matmul(h, self.weights[-1]) + self.biases[-1]
+        self._template.train(self.training)
+        params = {n: getattr(self, self._key(n)) for n in self._param_names}
+        buffers = {n: getattr(self, self._key(n)) for n in self._buffer_names}
+        return torch.vmap(
+            lambda p, b, z: torch.func.functional_call(self._template, (p, b), (z,)),
+            in_dims=(0, 0, 0 if x.ndim == 3 else None),
+            randomness="different",
+        )(params, buffers, x)
 
 
 def _make_optimizer(
@@ -221,12 +220,10 @@ def _make_optimizer(
     weight_decay: float,
 ) -> torch.optim.Optimizer:
     """Weight decay on weight matrices only (not biases or batch norm)."""
+    decayed, other = model.parameter_groups()
     param_groups = [
-        {"params": list(model.weights), "weight_decay": weight_decay},
-        {
-            "params": [*model.biases, *model.bn_scales, *model.bn_shifts],
-            "weight_decay": 0.0,
-        },
+        {"params": decayed, "weight_decay": weight_decay},
+        {"params": other, "weight_decay": 0.0},
     ]
     if optimizer == "adamw":
         # elementwise per parameter, so every model keeps its own state
@@ -273,18 +270,23 @@ def _predict_logits(
 
 def _weighted_loss(
     logits: torch.Tensor,
-    y_onehot: torch.Tensor,
+    y: torch.Tensor,
     class_weights: torch.Tensor,
     valid: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Per-model class-balanced mean cross-entropy, shape (n_models,).
 
-    ``y_onehot`` is (n_models, n_cells, n_classes) and ``class_weights``
-    (n_models, n_classes). Written without gather/scatter so it is
-    deterministic on the GPU.
+    ``logits`` is (n_models, n_cells, n_classes), ``y`` (n_models, n_cells)
+    class indices and ``class_weights`` (n_models, n_classes). Every model has
+    its own class weights, so they are applied here rather than through
+    ``cross_entropy``'s ``weight``. Unreduced, so it stays deterministic on
+    the GPU.
     """
-    nll = -(torch.log_softmax(logits, dim=-1) * y_onehot).sum(-1)
-    weights = (y_onehot * class_weights[:, None, :]).sum(-1)
+    n_models, n_cells, n_classes = logits.shape
+    nll = torch.nn.functional.cross_entropy(
+        logits.reshape(-1, n_classes), y.reshape(-1), reduction="none"
+    ).view(n_models, n_cells)
+    weights = class_weights.gather(1, y)
     if valid is not None:
         weights = weights * valid
     return (weights * nll).sum(1) / weights.sum(1).clamp(min=1e-12)
@@ -339,6 +341,9 @@ def _train_batched(
         and the epoch each model's weights come from.
     """
     device = X.device
+    # one seed sets the initial weights (built on the CPU), the dropout masks
+    # (global RNG of the device, drawn per model by vmap) and the batch order
+    torch.manual_seed(seed)
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
     n_models = len(train_sets)
@@ -352,7 +357,6 @@ def _train_batched(
         activation=params["activation"],
         batch_norm=params["batch_norm"],
         dropout=params["dropout"],
-        generator=generator,
         device=device,
     )
     optimizer = _make_optimizer(
@@ -377,7 +381,6 @@ def _train_batched(
     early_stopping = early_stopping_sets is not None
     if early_stopping:
         es_idx, es_valid = _pad_indices(early_stopping_sets, device)
-        es_onehot = torch.nn.functional.one_hot(y[es_idx], n_classes).float()
         es_class_weights = _class_weights(y, es_idx, es_valid, n_classes)
         best_loss = torch.full((n_models,), math.inf, device=device)
         best_state = {k: v.clone() for k, v in model.state_dict().items()}
@@ -396,10 +399,9 @@ def _train_batched(
         epoch_cells = torch.gather(train_idx, 1, torch.gather(order, 1, positions))
         for step in range(steps_per_epoch):
             batch = epoch_cells[:, step * batch_size : (step + 1) * batch_size]
-            logits = model(X[batch], generator=generator)
-            onehot = torch.nn.functional.one_hot(y[batch], n_classes).float()
+            logits = model(X[batch])
             # summed over models: each model's gradients are its own loss's
-            loss = _weighted_loss(logits, onehot, train_class_weights).sum()
+            loss = _weighted_loss(logits, y[batch], train_class_weights).sum()
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
@@ -407,7 +409,7 @@ def _train_batched(
 
         if early_stopping:
             es_logits = _predict_logits(model, X, es_idx)
-            es_loss = _weighted_loss(es_logits, es_onehot, es_class_weights, es_valid)
+            es_loss = _weighted_loss(es_logits, y[es_idx], es_class_weights, es_valid)
             improved = es_loss < best_loss
             best_loss = torch.where(improved, es_loss, best_loss)
             best_epochs = torch.where(improved, epoch, best_epochs)

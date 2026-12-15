@@ -77,16 +77,16 @@ panel_binary_heatmap <- plot_binary_inference_heatmap(
 
 panel_target_confusion <- plot_target_confusion(
     read_parquet(confusion_path), "all_patients", base_size = base_size,
-    title = "Target models together: true vs. called target"
+    title = "Target models together: true vs. predicted target"
 ) + labs(subtitle = paste0(
-    "Called: the target whose model gives the highest probability (DMSO if none exceeds 0.5)\n",
-    "Rows add up to 1. Black outline: correct calls"
+    "Predicted: the target whose model gives the highest probability (DMSO if none exceeds 0.5)\n",
+    "Rows add up to 1. Black outline: correct predictions"
 ))
 
 panel_patient_targets <- plot_patient_model_heatmap(
     read_parquet(performance_path), "target", "per_patient", "p_predicted", base_size = base_size,
     title = "Target models, one set per patient"
-) + labs(subtitle = paste0("Share of a target's cells called that target\n", model_no_skill_notes[["p_predicted"]]))
+) + labs(subtitle = paste0("Share of a target's cells predicted as that target\n", model_no_skill_notes[["p_predicted"]]))
 
 width <- 32
 height <- if (is.null(panel_crops)) 28 else 45

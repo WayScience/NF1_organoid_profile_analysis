@@ -6,7 +6,7 @@
 #
 # An elastic net is a linear model. It cannot use interactions between features, but its coefficients show **which features** separate treated from DMSO cells, and its L1 penalty sets most of them to zero. The coefficients are collected in `17.calculate_feature_importances.ipynb`. How much of the signal a linear model captures is measured in `30.compile_model_family_comparison.ipynb`.
 #
-# - **Model** (`treatment_model_utils.elastic_net`): logistic regression with a class-balanced loss, like the MLPs, and an L1 + L2 penalty, solved in PyTorch on the GPU.
+# - **Model** (`treatment_model_utils.elastic_net`): logistic regression with a class-balanced loss, like the MLPs, and an L1 + L2 penalty, fit with scikit-learn's `LogisticRegression` (`saga` solver) on the CPU, one parallel job per CV fold and penalty.
 # - **Scaling.** Features are z-scored on the model's own train cells (again in every fold), so that every feature is penalized alike and coefficients can be compared: log-odds of "treated" per SD of the feature.
 # - **Tuning.** `alpha` (20 strengths, from just below the one that removes every feature down to 0.001 of it) and `l1_ratio` (0.1, 0.5, 0.9, 1) are chosen by the ROC AUC of the same random-cell CV folds as the MLPs. The best penalty is refit on all of the model's train cells. A penalty whose solver did not converge in every fold is not chosen.
 # - **Stability.** The coefficients of the CV folds at the chosen penalty are saved with the model.

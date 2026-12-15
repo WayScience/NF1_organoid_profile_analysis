@@ -167,10 +167,10 @@ confusion_plots <- lapply(rev(names(scope_labels)), function(scope) {
     (
         plot_target_confusion(
             confusion_df, scope, base_size = base_size,
-            title = paste0("Target / MOA models: true vs. called target (", tolower(scope_labels[[scope]]), ")")
+            title = paste0("Target / MOA models: true vs. predicted target (", tolower(scope_labels[[scope]]), ")")
         )
         + labs(subtitle = paste0(
-            "Test cells, patients pooled. Called: the target whose model gives the highest probability ",
+            "Test cells, patients pooled. Predicted: the target whose model gives the highest probability ",
             "(DMSO if none exceeds 0.5)\nRows add up to 1. Black outline: correct calls"
         ))
     )
