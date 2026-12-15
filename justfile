@@ -11,10 +11,11 @@ setup:
 clean delete="false":
     bash 0.download_data/zero_out_repo.sh {{delete}}
 
-# Module 0: unpack the raw data archive.
+# Module 0: unpack the raw data archive (~58 GB) into data/.
 # note that the data needs to be downloaded and unpacked before running any analysis.
-download-data:
-    bash 0.download_data/run_setup_files_local.sh
+# `just download-data true` unpacks (overwriting); the default only checks the archive exists.
+download-data overwrite="false":
+    bash 0.download_data/run_setup_files_local.sh {{overwrite}}
 
 # Module 1: exploratory data analysis (UMAP, PCA, correlations, cell/intensity/volume figures).
 eda:
@@ -36,7 +37,7 @@ linear-modeling:
 differential-analysis:
     bash 5.differential_analysis/run_all_differential_analyses.sh
 
-# module 6: technical platemap analysis
+# module 6: technical platemap analysis and well effects
 platemap-analysis:
     bash 6.technical_platemap_analysis/run_all_technical_analyses.sh
 
@@ -44,17 +45,12 @@ platemap-analysis:
 treatment-prediction:
     bash 7.treatment_predictive_model/run_training_locally.sh
 
-# Misc figures: drug FDA-approval status and platemap figures (repo-root figures/ dir).
-drugs-figure:
-    bash misc_figures/drugs_figure/run_drugs_figure_local.sh
-
 # update the data viewing app and associated data
 update-app:
     (cd interactive_dashboard && just all_data)
 
-# Misc figures: clinical trial efficacy and response heterogeneity (repo-root figures/ dir).
-clinical-trial-figures:
-    ./figures/clinical_trial_data_plots/run_clinical_trial_figures_local.sh
+assembled_figures:
+    bash figures/run_all_figure_assembly.sh
 
 # Run every module end to end, in pipeline order. Logs full output to logs/all_<timestamp>.log.
 all:
@@ -70,5 +66,5 @@ all-clean:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_clean_$(date +%Y%m%d_%H%M%S).log"
-    { just setup; just clean true; just download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-predictionw drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
+    { just setup; just clean true; just download-data false eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
 

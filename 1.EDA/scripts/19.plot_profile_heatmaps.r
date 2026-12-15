@@ -34,31 +34,10 @@ find_git_root <- function() {
 # Find the Git root directory
 root_dir <- find_git_root()
 source(file.path(root_dir, "utils", "r_plot_themes.r"))
+source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 
 figures_dir <- file.path(root_dir, "1.EDA", "figures", "profile_heatmaps")
 dir.create(figures_dir, recursive = TRUE, showWarnings = FALSE)
-
-load_tumor_type_map <- function() {
-    # 2D profiles never carried a real Metadata_Biology_TumorType column
-    # (only 3D's per-patient files do, e.g.
-    # data/profiles_3D/*/5.normalized_profiles/*), and both modalities lose
-    # it once aggregated to all_patients. Rather than relying on the
-    # hand-maintained tumor_type_lookup in r_plot_themes.r, read the real
-    # (patient, tumor type) pairs from one 3D feature-selected file (any
-    # variant has the same pairs) and reuse that single mapping for both
-    # 2D and 3D samples below.
-    path <- file.path(
-        root_dir, "data", "profiles_3D", "all_patients", "1.feature_selected_profiles",
-        "sc_norm_fs_profiles.parquet"
-    )
-    df <- arrow::read_parquet(
-        path, col_select = c("Metadata_Biology_PatientTumor", "Metadata_Biology_TumorType")
-    )
-    df <- df[!is.na(df$Metadata_Biology_TumorType), ]
-    df <- unique(df)
-    setNames(df$Metadata_Biology_TumorType, df$Metadata_Biology_PatientTumor)
-}
-tumor_type_map <- load_tumor_type_map()
 
 PROJECTION_FILE_PREFIX <- c(
     max_projection = "max_projected",
@@ -132,7 +111,7 @@ load_2d_per_patient_feature_matrices <- function(slice_strategy, profile_source,
         mat <- as.matrix(patient_df[, feature_columns])
         rownames(mat) <- NULL
         metadata <- patient_df[, cleaned$metadata_columns]
-        metadata$Metadata_Biology_TumorType <- tumor_type_map[metadata$Metadata_Biology_PatientTumor]
+        metadata <- add_tumor_type(metadata, root_dir)
 
         result[[patient_id]] <- list(
             mat = mat, metadata = metadata, feature_annotations = feature_parser(feature_columns)
@@ -269,7 +248,7 @@ load_feature_matrix <- function(input_path, patient_col, feature_parser, rename_
     rownames(mat) <- NULL
 
     metadata <- df[, cleaned$metadata_columns]
-    metadata$Metadata_Biology_TumorType <- tumor_type_map[metadata[[patient_col]]]
+    metadata <- add_tumor_type(metadata, root_dir, patient_col)
 
     list(mat = mat, metadata = metadata, feature_annotations = feature_parser(feature_columns))
 }

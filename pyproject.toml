@@ -49,6 +49,7 @@ dependencies = [
     "huggingface-hub>=2.1.1",
     "torch>=2.15.0",
     "optuna>=5.1.0",
+    "tifffile>=2026.3.3",
 ]
 
 

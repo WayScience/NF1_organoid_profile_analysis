@@ -177,7 +177,14 @@ df_long_with_meta_and_viability = df_long_with_meta_and_viability.merge(
 # In[6]:
 
 
-df_long_with_meta_and_viability.dropna(inplace=True)
+# the profiles' own viability column is empty for DMSO, so it must not drop pairs;
+# viability comes from the platemap table merged above
+required_cols = [
+    col
+    for col in df_long_with_meta_and_viability.columns
+    if not col.endswith("Metadata_Experiment_ViabilityPercentage")
+]
+df_long_with_meta_and_viability.dropna(subset=required_cols, inplace=True)
 df_long_with_meta_and_viability["group1_group2_viability_diff"] = abs(
     df_long_with_meta_and_viability["group1_min_max_viability"]
     - df_long_with_meta_and_viability["group2_min_max_viability"]

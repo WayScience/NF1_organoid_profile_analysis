@@ -42,9 +42,11 @@ output_pdf_path <- file.path(figures_dir, "correlation_vs_viability_subsets.pdf"
 correlation_viability_df <- arrow::read_parquet(correlation_viability_file_path)
 
 correlation_viability_df <- correlation_viability_df %>%
+    add_tumor_type(root_dir, patient_col = "group1_Metadata_Biology_PatientTumor") %>%
+    rename(group1_tumor_type = Metadata_Biology_TumorType) %>%
+    add_tumor_type(root_dir, patient_col = "group2_Metadata_Biology_PatientTumor") %>%
+    rename(group2_tumor_type = Metadata_Biology_TumorType) %>%
     mutate(
-        group1_tumor_type = unname(tumor_type_lookup[group1_Metadata_Biology_PatientTumor]),
-        group2_tumor_type = unname(tumor_type_lookup[group2_Metadata_Biology_PatientTumor]),
         same_patient = group1_Metadata_Biology_PatientTumor == group2_Metadata_Biology_PatientTumor,
         same_tumor_type = group1_tumor_type == group2_tumor_type,
         patient_relationship = factor(
@@ -136,7 +138,8 @@ color_metrics <- list(
     ),
     tumor_type_pair = list(
         label = "Tumor type pair",
-        scale = scale_color_brewer(palette = "Dark2")
+        # a hue scale: the tumor types form more pairs than a Brewer palette has colors
+        scale = scale_color_hue(l = 50, c = 90)
     )
 )
 

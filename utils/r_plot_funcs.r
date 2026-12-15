@@ -527,21 +527,28 @@ plot_boxplot_horizontal <- function(
     p
 }
 
-derive_tumor_type_lookup <- function(
-    profiles_3D, patient_col = "Metadata_Biology_PatientTumor",
-    tumor_type_col = "Metadata_Biology_TumorType"
-) {
-    #' Named vector of patient_tumor -> tumor type (cNF/pNF/MPNST/Other),
-    #' derived from the tumor-type column carried by 3D profiles. 2D profiles
-    #' have no tumor-type column, so 2D data is mapped through this
-    #' 3D-derived lookup by patient_tumor id. Rows with a missing tumor type
-    #' are ignored; a patient mapping to more than one tumor type is an error.
-    pairs <- unique(profiles_3D[!is.na(profiles_3D[[tumor_type_col]]), c(patient_col, tumor_type_col)])
-    conflicting <- unique(pairs[[patient_col]][duplicated(pairs[[patient_col]])])
-    if (length(conflicting) > 0) {
-        stop("Patients with more than one tumor type in 3D profiles: ", paste(conflicting, collapse = ", "))
+add_tumor_type <- function(data, root_dir, patient_col = "Metadata_Biology_PatientTumor") {
+    #' Add the Metadata_Biology_TumorType column to a table that lacks it (the
+    #' 2D profiles, the aggregated / consensus profiles and tables made from
+    #' them), joined by patient_col. The values are the column of each
+    #' patient's own 3D single-cell profile, because the pooled 3D profiles
+    #' leave out NF0037_T1. Stops when a patient has no profile, no tumor
+    #' type, or more than one.
+    tumor_type_of <- function(patient) {
+        path <- file.path(
+            root_dir, "data", "profiles_3D", patient, "6.feature_selected_profiles", "sc_fs.parquet"
+        )
+        if (!file.exists(path)) stop("No 3D single-cell profile with a tumor type for ", patient)
+        tumor_type <- arrow::read_parquet(path, col_select = "Metadata_Biology_TumorType")[[1]]
+        tumor_type <- unique(as.character(tumor_type[!is.na(tumor_type)]))
+        if (length(tumor_type) != 1) stop(patient, " has ", length(tumor_type), " tumor types in its 3D profile")
+        tumor_type
     }
-    setNames(as.character(pairs[[tumor_type_col]]), pairs[[patient_col]])
+    patient_ids <- as.character(data[[patient_col]])
+    patients <- unique(patient_ids[!is.na(patient_ids)])
+    tumor_types <- vapply(patients, tumor_type_of, character(1), USE.NAMES = FALSE)
+    data$Metadata_Biology_TumorType <- tumor_types[match(patient_ids, patients)]
+    data
 }
 
 plot_group_density_with_stats <- function(
@@ -555,7 +562,7 @@ plot_group_density_with_stats <- function(
     #' stat_col -- e.g. sum of raw counts, or mean of an already-per-unit
     #' metric like cells-per-organoid) annotated top-right, one line per
     #' group. tumor_type_col must already be a factor leveled
-    #' cNF/pNF/MPNST/Other (utils/r_plot_themes.r::tumor_type_palette) so
+    #' in the order of utils/r_plot_themes.r::tumor_type_palette so
     #' "All" sorts last both in the legend and the annotation.
     group_order <- c(names(tumor_type_palette), "All")
     group_palette <- c("All" = "black", tumor_type_palette)
@@ -604,8 +611,8 @@ build_tumor_type_count_plots <- function(
     #' (axes swapped so tumor-type fill colors are legible), and by
     #' treatment faceted by patient (axes swapped so the many treatment
     #' labels read horizontally, legend moved below to save width).
-    #' tumor_type_col must already be a factor leveled cNF/pNF/MPNST/Other
-    #' (see utils/r_plot_themes.r::tumor_type_palette) so "All"/"Total"
+    #' tumor_type_col must already be a factor leveled in the order of
+    #' utils/r_plot_themes.r::tumor_type_palette so "All"/"Total"
     #' sort last below. base_size_overview (defaults to base_size) sets the
     #' font size for just the first two (single-panel, low-information-
     #' density) plots, independent of the rest -- useful when the shared
@@ -1112,7 +1119,7 @@ plot_patient_upset <- function(combos, patients, class_label, treatment) {
     )
 }
 
-cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_size = 14, legend_label_size = 12) {
+cooccurrence_heatmap <- function(sig, title, root_dir, show_title = TRUE, legend_title_size = 14, legend_label_size = 12) {
     #' Clustered heatmap of treatment-only significant features (rows) across patient-treatments
     #' (columns), annotated with patient, tumor type, drug, dose and feature type.
     #' show_title = FALSE drops column_title (used for the multiresult-figure subpanel, which embeds
@@ -1123,8 +1130,8 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     sig <- sig |> mutate(patient_treatment = paste(patient, treatment, sep = " | "))
     columns <- sig |>
         distinct(patient, treatment, patient_treatment) |>
+        add_tumor_type(root_dir, patient_col = "patient") |>
         mutate(
-            tumor_type = tumor_type_lookup[patient],
             drug = sub("_.*$", "", treatment),
             dose = sub("^.*_", "", treatment)
         )
@@ -1133,7 +1140,7 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     mat[cbind(match(sig$feature, features$feature), match(sig$patient_treatment, columns$patient_treatment))] <- 1
 
     top_annotation <- HeatmapAnnotation(
-        Patient = columns$patient, `Tumor type` = columns$tumor_type,
+        Patient = columns$patient, `Tumor type` = columns$Metadata_Biology_TumorType,
         Treatment = columns$drug, Dose = columns$dose,
         col = list(Patient = patient_palette, `Tumor type` = tumor_type_palette,
                    Treatment = custom_treatment_palette, Dose = dose_label_palette),
@@ -1173,7 +1180,7 @@ cooccurrence_heatmap <- function(sig, title, show_title = TRUE, legend_title_siz
     )
 }
 
-plot_clustermap <- function(read_result, matrix_name, order_prefix, label) {
+plot_clustermap <- function(read_result, matrix_name, order_prefix, label, root_dir) {
     #' Clustermap of all patient x treatment class-count profiles: log1p, column min-max scaling,
     #' hierarchical clustering (Ward.D2 on the scaled values). Row annotations use the manuscript
     #' palettes; the bar at the bottom shows which variates are significant in each class (column).
@@ -1193,8 +1200,11 @@ plot_clustermap <- function(read_result, matrix_name, order_prefix, label) {
 
     patient_of_row <- sub("\\|.*$", "", row_order)
     treatment_of_row <- sub("^[^|]*\\|", "", row_order)
+    tumor_type_of_row <- add_tumor_type(
+        data.frame(patient = patient_of_row), root_dir, patient_col = "patient"
+    )$Metadata_Biology_TumorType
     left_annotation <- rowAnnotation(
-        Patient = patient_of_row, `Tumor type` = tumor_type_lookup[patient_of_row],
+        Patient = patient_of_row, `Tumor type` = tumor_type_of_row,
         Treatment = sub("_.*$", "", treatment_of_row), Dose = sub("^.*_", "", treatment_of_row),
         col = list(Patient = patient_palette, `Tumor type` = tumor_type_palette,
                    Treatment = custom_treatment_palette, Dose = dose_label_palette),
@@ -1218,5 +1228,76 @@ plot_clustermap <- function(read_result, matrix_name, order_prefix, label) {
         clustering_method_rows = "ward.D2", clustering_method_columns = "ward.D2",
         left_annotation = left_annotation, bottom_annotation = bottom_annotation,
         show_row_names = FALSE, show_column_names = FALSE, use_raster = TRUE
+    )
+}
+
+parse_3d_features <- function(features) {
+    #' Split 3D feature names (<Compartment>_<Channel>_<FeatureType>_<Measurement...>)
+    #' into their annotations and a short label for axes.
+    #'
+    #' A colocalization pair ("AGP-Mito") takes its first channel. VolumeSizeShape is
+    #' reported as AreaSizeShape, its name in feature_type_palette. The label drops the
+    #' offset, direction and grey levels of a texture feature ("-3-06-256"), so the same
+    #' measurement in several directions shares one label.
+    #'
+    #' Returns
+    #' -------
+    #' data.frame with columns feature, compartment, channel, feature_type, label
+    parts <- strsplit(features, "_")
+    part <- function(i) vapply(parts, `[`, character(1), i)
+    feature_type <- part(3)
+    measurement <- vapply(
+        parts, function(x) paste(x[-(1:3)], collapse = " "), character(1)
+    )
+    measurement <- sub("-[0-9]+-[0-9]+-[0-9]+$", "", measurement)
+    measurement <- ifelse(feature_type == "Granularity", paste("Granularity", measurement), measurement)
+    channels <- ifelse(part(2) == "NoChannel", "", paste0(part(2), " "))
+    data.frame(
+        feature = features,
+        compartment = part(1),
+        channel = vapply(strsplit(part(2), "-"), `[`, character(1), 1),
+        feature_type = ifelse(feature_type == "VolumeSizeShape", "AreaSizeShape", feature_type),
+        label = paste0(part(1), " ", channels, measurement)
+    )
+}
+
+pc_axis_labels <- function(drivers) {
+    #' "PC1 (18.6% of variance)" for every component of one PCA, named by component.
+    setNames(
+        sprintf("%s (%.1f%% of variance)", drivers$component, 100 * drivers$explained_variance_ratio),
+        drivers$component
+    )
+}
+
+plot_pc_scree <- function(drivers, base_size = 14) {
+    #' Scree plot of one PCA: variance explained per component (bars) and in total (line).
+    #'
+    #' drivers: data.frame with columns component and explained_variance_ratio, in PC order
+    drivers <- drivers %>%
+        mutate(
+            component = factor(component, levels = component),
+            cumulative = cumsum(explained_variance_ratio)
+        )
+    (
+        ggplot(drivers, aes(x = component))
+        + geom_col(aes(y = explained_variance_ratio), fill = "grey55", width = 0.75)
+        + geom_line(aes(y = cumulative, group = 1), colour = "grey20")
+        + geom_point(aes(y = cumulative), colour = "grey20", size = 2)
+        + scale_x_discrete(labels = function(x) sub("PC", "", x))
+        + scale_y_continuous(
+            labels = function(y) paste0(100 * y, "%"), limits = c(0, 1), expand = expansion(c(0, 0.02))
+        )
+        + labs(x = "PC", y = "Variance explained", title = "Scree plot", subtitle = "Bars: each PC; line: cumulative")
+        + theme_manuscript(base_size = base_size)
+        + theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank())
+    )
+}
+
+add_panel_tag <- function(plot, tag, size) {
+    #' Letter a ggplot (or a patchwork element) with its panel identifier, bold, at its top left.
+    (
+        plot
+        + labs(tag = tag)
+        + theme(plot.tag = element_text(face = "bold", size = size), plot.tag.position = "topleft")
     )
 }

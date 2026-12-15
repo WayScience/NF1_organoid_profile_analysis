@@ -206,31 +206,23 @@ tab20_palette_for_patients <- c(
     "#17becf", "#9edae5"
 )
 
-# cNF = cutaneous/subcutaneous neurofibroma, pNF = plexiform neurofibroma,
-# MPNST = malignant peripheral nerve sheath tumor. NF0030_T1 (myopericytoma)
-# and NF0040_T1 (schwannoma) are not NF1 nerve-sheath tumors and are grouped
-# as "Other".
-# Source: https://github.com/WayScience/NF1_3D_organoid_profiling_pipeline/blob/4072be16543851063df9bcd16500498f269f45fd/figures/table1_patients_and_counts/results/table1_patients_and_counts_results.tsv
-tumor_type_lookup <- c(
-    "NF0014_T1" = "cNF",
-    "NF0014_T2" = "pNF",
-    "NF0016_T1" = "pNF",
-    "NF0018_T6" = "cNF",
-    "NF0021_T1" = "cNF",
-    "NF0030_T1" = "Other",
-    "NF0035_T1" = "cNF",
-    "NF0037_T1" = "cNF",
-    "NF0040_T1" = "Other",
-    "NF0055_T1" = "pNF",
-    "SARCO219_T2" = "MPNST",
-    "SARCO361_T1" = "MPNST"
+tumor_type_order <- c(
+    "cNF", "Neurofibroma", "pNF",
+    "MPNST", "Schwannoma", "Sarcoma",
+    "Myopericytoma"
 )
 
-tumor_type_palette <- c(
-    "cNF" = "#1B9E77",
-    "pNF" = "#D95F02",
-    "MPNST" = "#7570B3",
-    "Other" = "#999999"
+tumor_type_palette <- setNames(
+    c(
+        "#009E73",
+        "#E69F00",
+        "#56B4E9",
+        "#D55E00",
+        "#0072B2",
+        "#CC79A7",
+        "#4D4D4D"
+    ),
+    tumor_type_order
 )
 
 viability_model_eval_split_colors <- c(
@@ -278,14 +270,18 @@ variate_letters <- c(
     Z = "cell_z_position", D = "cell_z_depth"
 )
 
-# the four linear-model profiles: organoid / single cell, and their well-aggregated versions
-profiles <- c("organoid", "sc", "organoid_agg", "sc_agg")
-main_profiles <- c("organoid", "sc")
-profile_palette <- setNames(c("#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3"), profiles)
+# the linear-model profiles: organoid and single cell, both well aggregated
+profiles <- c("organoid_agg", "sc_agg")
+main_profiles <- profiles
+profile_palette <- setNames(c("#66c2a5", "#fc8d62"), profiles)
 
 # annotation colours shared by every heatmap / clustermap: patient, dose (drug and tumor type
 # palettes are defined above)
-patient_palette <- setNames(tab20_palette_for_patients[seq_along(tumor_type_lookup)], names(tumor_type_lookup))
+patient_order <- c(
+    "NF0014_T1", "NF0014_T2", "NF0016_T1", "NF0018_T6", "NF0021_T1", "NF0030_T1",
+    "NF0035_T1", "NF0037_T1", "NF0040_T1", "NF0055_T1", "SARCO361_T1", "SARCO219_T2"
+)
+patient_palette <- setNames(tab20_palette_for_patients[seq_along(patient_order)], patient_order)
 dose_label_palette <- c("1uM" = dose_palette[["1"]], "10uM" = dose_palette[["10"]], "10nM" = "#8da0cb")
 feature_type_palette_with_other <- c(feature_type_palette, Other = "#999999")
 

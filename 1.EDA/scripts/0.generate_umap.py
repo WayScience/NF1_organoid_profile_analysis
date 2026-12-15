@@ -129,7 +129,17 @@ for projection_key in pooled_profile_paths:
         metadata_columns = infer_cp_features(profile_df, metadata=True)
         feature_columns = infer_cp_features(profile_df, compartments=compartments)
 
+<<<<<<< HEAD
+        # Remove features that are NaN in every row (matches 2.generate_pca);
+        # otherwise the row filter below would drop the whole profile
+        feature_columns = [c for c in feature_columns if not profile_df[c].isna().all()]
+
         # Remove rows with NaN values in the feature columns
+=======
+        # Drop features with no value at all (they would remove every row below), then
+        # remove rows with NaN values in the remaining feature columns
+        feature_columns = [c for c in feature_columns if profile_df[c].notna().any()]
+>>>>>>> upstream/main
         profile_df = profile_df.dropna(subset=feature_columns, axis=0, how="any")
         metadata_df = profile_df[metadata_columns]
         features_df = profile_df[feature_columns]
@@ -169,7 +179,8 @@ patients = pd.read_csv(
 # In[5]:
 
 
-# Individual patients, 2D and 3D, feature-selected and aggregated
+# Individual patients, 2D and 3D, feature-selected and aggregated. A patient's profiles
+# may be missing for a projection (e.g. no per-patient 3D folder): those are skipped below.
 patient_profile_paths = {}
 
 patient_output_dir = pathlib.Path(f"{root_dir}/1.EDA/results/umap/patient_specific")
@@ -184,12 +195,16 @@ for patient in patients:
             "sc_fs": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_3D/{patient}/6.feature_selected_profiles/sc_fs.parquet"
-                ).resolve(strict=True),
+                ),
             },
             "sc_agg": {
                 "input": pathlib.Path(
-                    f"{root_dir}/data/profiles_3D/{patient}/7.aggregated_profiles/sc_agg_well_level.parquet"
+                    f"{root_dir}/data/profiles_3D/{patient}/7.aggregated_profiles/sc_agg_from_fs.parquet"
+<<<<<<< HEAD
                 ).resolve(strict=True),
+=======
+                ),
+>>>>>>> upstream/main
             },
         },
     }
@@ -199,24 +214,24 @@ for patient in patients:
             "sc_fs": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_2D/{patient}/6.feature_selected/max_projected_sc.parquet"
-                ).resolve(strict=True),
+                ),
             },
             "sc_agg": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_2D/{patient}/7.aggregated/max_projected_sc.parquet"
-                ).resolve(strict=True),
+                ),
             },
         }
         patient_profile_paths[patient]["2D_middle_slice"] = {
             "sc_fs": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_2D/{patient}/6.feature_selected/middle_slice_sc.parquet"
-                ).resolve(strict=True),
+                ),
             },
             "sc_agg": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_2D/{patient}/7.aggregated/middle_slice_sc.parquet"
-                ).resolve(strict=True),
+                ),
             },
         }
 
@@ -263,12 +278,22 @@ for patient in patient_profile_paths:
         ].items():
             if patient_specific_output_paths[projection_key][profile_variant].exists():
                 continue
+            if not profile_paths["input"].exists():
+                print(
+                    f"Skipped {patient} {projection_key} {profile_variant}: no "
+                    f"{profile_paths['input'].relative_to(root_dir)}"
+                )
+                continue
             # Load the data
             profile_df = pd.read_parquet(profile_paths["input"])
             metadata_columns = infer_cp_features(profile_df, metadata=True)
             feature_columns = infer_cp_features(profile_df, compartments=compartments)
 
-            # Remove rows with NaN values in the feature columns
+            # Drop features with no value at all (they would remove every row below), then
+            # remove rows with NaN values in the remaining feature columns
+            feature_columns = [
+                c for c in feature_columns if profile_df[c].notna().any()
+            ]
             profile_df = profile_df.dropna(subset=feature_columns, axis=0, how="any")
             metadata_df = profile_df[metadata_columns]
             features_df = profile_df[feature_columns]

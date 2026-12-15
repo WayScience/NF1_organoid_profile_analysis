@@ -27,7 +27,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import streamlit as st
 from memory_trace import trace_memory
-from palettes import TREATMENT_MOA_MAP, TUMOR_TYPE_LOOKUP
+from palettes import TREATMENT_MOA_MAP
 
 DATA_DIR = pathlib.Path(
     os.environ.get("DATA_DIR", pathlib.Path(__file__).resolve().parent / "data")
@@ -70,10 +70,24 @@ except Exception as err:  # no/bad HF_TOKEN, offline, unreachable, ...
 
 
 EDA_RESULTS = DATA_DIR / "eda"
+TUMOR_TYPE_SOURCE = (
+    EDA_RESULTS / "umap" / "patient_specific" / "patient_specific_3D_scfs_umap.parquet"
+)
 VIABILITY_RESULTS = DATA_DIR / "viability_models"
-LINEAR_MODELING_RESULTS = DATA_DIR / "linear_modeling" / "models"
-VARIATE_IMPORTANCE_RESULTS = DATA_DIR / "linear_modeling" / "variate_importance"
+LINEAR_MODELING_DIR = DATA_DIR / "linear_modeling"
+LINEAR_MODELING_RESULTS = LINEAR_MODELING_DIR / "models"
+VARIATE_IMPORTANCE_RESULTS = LINEAR_MODELING_DIR / "variate_importance"
+# 4.linear_modeling steps 4, 7 and 9 (variance decomposition, variate-class
+# UpSets/clustermaps, and the "haystack" exploration figures)
+DECOMPOSED_VARIANCE_RESULTS = LINEAR_MODELING_DIR / "decomposed_variance"
+RESIDUAL_DIAGNOSTICS_RESULTS = LINEAR_MODELING_DIR / "residual_diagnostics"
+VARIATE_VS_RESIDUAL_RESULTS = LINEAR_MODELING_DIR / "variate_vs_residual"
+TOP_MODELS_RESULTS = LINEAR_MODELING_DIR / "top_models"
+VARIATE_CLASS_RESULTS = LINEAR_MODELING_DIR / "variate_class_plots"
+EXPLORE_LM_RESULTS = LINEAR_MODELING_DIR / "explore_linear_models"
 DIFFERENTIAL_RESULTS = DATA_DIR / "differential_analysis"
+TWO_D_VS_THREE_D_RESULTS = DATA_DIR / "2d_vs_3d"
+TREATMENT_MODEL_RESULTS = DATA_DIR / "treatment_predictive_model"
 PLATEMAP_CONFIG_DIR = DATA_DIR / "platemaps"
 PLATEMAPS = PLATEMAP_CONFIG_DIR / "combined_platemaps.parquet"
 
@@ -157,12 +171,29 @@ def canonicalize_columns(columns: list[str]) -> dict[str, str]:
     return mapping
 
 
+@st.cache_data(show_spinner=False)
+def _patient_tumor_types() -> pd.Series:
+    """Tumor type by patient, from the ``Metadata_Biology_TumorType`` column of the
+    per-patient 3D UMAP table (the one shipped table that has every patient)."""
+    columns = ["Metadata_Biology_PatientTumor", "Metadata_Biology_TumorType"]
+    if not TUMOR_TYPE_SOURCE.exists():
+        return pd.Series(dtype=str)
+    pairs = pd.read_parquet(TUMOR_TYPE_SOURCE, columns=columns).dropna()
+    return pairs.astype(str).drop_duplicates().set_index(columns[0])[columns[1]]
+
+
+def add_tumor_type(df: pd.DataFrame, patient_col: str) -> pd.DataFrame:
+    """Join ``tumor_type`` by patient, for tables without a tumor type column."""
+    df["tumor_type"] = df[patient_col].astype(str).map(_patient_tumor_types())
+    return df
+
+
 def _add_derived(df: pd.DataFrame) -> pd.DataFrame:
-    """Add ``moa`` and ``tumor_type`` using the lookups from the R theme."""
+    """Add ``moa`` (lookup from the R theme) and ``tumor_type`` where missing."""
     if "treatment" in df.columns and "moa" not in df.columns:
         df["moa"] = df["treatment"].astype(str).map(TREATMENT_MOA_MAP)
     if "patient_tumor" in df.columns and "tumor_type" not in df.columns:
-        df["tumor_type"] = df["patient_tumor"].astype(str).map(TUMOR_TYPE_LOOKUP)
+        df = add_tumor_type(df, "patient_tumor")
     return df
 
 
@@ -320,7 +351,13 @@ def registry() -> dict[str, dict[str, Dataset]]:
         "cell_counts": _glob(EDA_RESULTS / "cell_counts", "*.parquet"),
         "neighbors": _glob(EDA_RESULTS / "neighbors", "*.parquet"),
         "intensity": _glob(EDA_RESULTS / "intensity", "*.parquet"),
-        "count_viability": _glob(EDA_RESULTS / "count_viability", "*_joined.parquet"),
+        # 10.calculate_count_viability_join.py writes into cell_counts/
+        "count_viability": _glob(EDA_RESULTS / "cell_counts", "*_joined.parquet"),
+        "area_volume": {
+            k: v
+            for k, v in _glob(EDA_RESULTS / "area_vs_volume", "*.parquet").items()
+            if "dropped_patients" not in k
+        },
         "correlation_viability": _glob(
             EDA_RESULTS / "correlation", "*_with_meta_and_viability.parquet"
         ),
@@ -352,7 +389,7 @@ def load_barcode_platemap() -> pd.DataFrame:
         return pd.DataFrame(columns=["patient_tumor", "platemap_number", "tumor_type"])
     df = pd.read_csv(path).rename(columns={"patient_tumor_barcode": "patient_tumor"})
     df = df[~df["patient_tumor"].astype(str).isin(EXCLUDED_PATIENTS)]
-    df["tumor_type"] = df["patient_tumor"].map(TUMOR_TYPE_LOOKUP)
+    df = add_tumor_type(df, "patient_tumor")
     return df.reset_index(drop=True)
 
 
@@ -383,3 +420,23 @@ def all_filterable_paths() -> tuple[str, ...]:
         )
     ]
     return tuple(keep)
+
+
+def load_explained_variance(embeddings_path: pathlib.Path) -> pd.Series | None:
+    """Explained variance ratio per component (index ``PC0``, ``PC1``, ...) for a
+    PCA embeddings file, or None if its ``*_explained_variance`` file is missing."""
+    path = embeddings_path.with_name(
+        embeddings_path.name.replace("_embeddings", "_explained_variance")
+    )
+    if not path.exists():
+        return None
+    variance = pd.read_parquet(path).iloc[0]
+    return variance.rename(lambda name: name.removesuffix("_explained_variance"))
+
+
+def pc_label(pc: str, explained: pd.Series | None) -> str:
+    """Component name with its share of variance, e.g. ``PC0 (12.3% var)``; just the
+    name if the share is unknown. Kept short so it fits on faceted panels."""
+    if explained is None or pc not in explained:
+        return pc
+    return f"{pc} ({explained[pc]:.1%} var)"

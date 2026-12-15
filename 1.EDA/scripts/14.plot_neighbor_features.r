@@ -25,6 +25,7 @@ find_git_root <- function() {
 
 root_dir <- find_git_root()
 source(file.path(root_dir, "utils", "r_plot_themes.r"))
+source(file.path(root_dir, "utils", "r_plot_funcs.r"))
 
 results_dir <- file.path(root_dir, "1.EDA", "results", "neighbors")
 figures_dir <- file.path(root_dir, "1.EDA", "figures", "neighbors")
@@ -62,10 +63,10 @@ org_volume_3d <- read_parquet(file.path(results_dir, "organoid_volume_3D.parquet
 # pattern, not an opaque "some patients differ" observation.
 add_patient_facet_label <- function(df) {
     df %>%
+        add_tumor_type(root_dir) %>%
         mutate(
             Metadata_Experiment_Treatment = factor(Metadata_Experiment_Treatment, levels = intersect(custom_treatment_order, unique(Metadata_Experiment_Treatment))),
-            Metadata_TumorType = tumor_type_lookup[as.character(Metadata_Biology_PatientTumor)],
-            Metadata_PatientLabel = paste0(Metadata_Biology_PatientTumor, " (", Metadata_TumorType, ")")
+            Metadata_PatientLabel = paste0(Metadata_Biology_PatientTumor, " (", Metadata_Biology_TumorType, ")")
         )
 }
 
