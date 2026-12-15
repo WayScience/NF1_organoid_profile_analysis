@@ -11,10 +11,11 @@ setup:
 clean delete="false":
     bash 0.download_data/zero_out_repo.sh {{delete}}
 
-# Module 0: unpack the raw data archive.
+# Module 0: unpack the raw data archive (~58 GB) into data/.
 # note that the data needs to be downloaded and unpacked before running any analysis.
-download-data:
-    bash 0.download_data/run_setup_files_local.sh
+# `just download-data true` unpacks (overwriting); the default only checks the archive exists.
+download-data overwrite="false":
+    bash 0.download_data/run_setup_files_local.sh {{overwrite}}
 
 # Module 1: exploratory data analysis (UMAP, PCA, correlations, cell/intensity/volume figures).
 eda:
@@ -57,7 +58,7 @@ all:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_$(date +%Y%m%d_%H%M%S).log"
-    just setup download-data eda viability linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures 2>&1 | tee "$logfile"
+    just setup download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures 2>&1 | tee "$logfile"
 
 # Run every module end to end, in pipeline order.
 all-clean:
@@ -65,5 +66,5 @@ all-clean:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_clean_$(date +%Y%m%d_%H%M%S).log"
-    { just setup; just clean true; just download-data eda viability linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures; } 2>&1 | tee "$logfile"
+    { just setup; just clean true; just download-data false eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
 

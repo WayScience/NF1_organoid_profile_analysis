@@ -46,9 +46,6 @@ progress_bar = tqdm_notebook if in_notebook else tqdm
 
 
 profiles_root = pathlib.Path(root_dir, "data/profiles_3D/all_patients")
-# consensus (median per patient x treatment) of the normalized, feature-selected profiles
-consensus_dir = pathlib.Path(profiles_root, "3.consensus_profiles")
-normalized_dir = pathlib.Path(profiles_root, "0.normalized_profiles")
 patient_ids_path = pathlib.Path(root_dir, "data/patient_IDs.txt")
 viability_path = pathlib.Path(root_dir, "data/viabilities/combined_platemaps.parquet")
 results_dir = pathlib.Path(root_dir, "5.differential_analysis/results")
@@ -57,19 +54,20 @@ results_dir.mkdir(parents=True, exist_ok=True)
 compartment_dict = {
     "organoid": {
         "profile_path": pathlib.Path(
-            consensus_dir, "organoid_norm_consensus_from_fs.parquet"
+            profiles_root,
+            "3.consensus_profiles/organoid_norm_consensus_from_norm.parquet",
         ),
         "normalized_profile_path": pathlib.Path(
-            normalized_dir, "organoid_norm_norm_profile.parquet"
+            profiles_root, "0.normalized_profiles/organoid_norm_norm_profile.parquet"
         ),
         "output_profile_path": pathlib.Path(results_dir, "organoid_log2fc.parquet"),
     },
     "single_cell": {
         "profile_path": pathlib.Path(
-            consensus_dir, "sc_norm_consensus_from_fs.parquet"
+            profiles_root, "3.consensus_profiles/sc_norm_consensus_from_norm.parquet"
         ),
         "normalized_profile_path": pathlib.Path(
-            normalized_dir, "sc_norm_norm_profile.parquet"
+            profiles_root, "0.normalized_profiles/sc_norm_norm_profile.parquet"
         ),
         "output_profile_path": pathlib.Path(results_dir, "single_cell_log2fc.parquet"),
     },

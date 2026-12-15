@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-OVERWRITE=false
+# pass "true" (e.g. `just download-data true`) to unpack shippable_dir.zip into data/
+OVERWRITE="${1:-false}"
 
 git_root=$(git rev-parse --show-toplevel)
 if [ -z "$git_root" ]; then
