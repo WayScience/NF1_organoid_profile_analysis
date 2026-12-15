@@ -329,7 +329,7 @@ plot_confusion_matrix <- function(
 score_labels <- c(average_precision = "PR AUC", f1 = "F1")
 # The treatment and target one-vs-DMSO models are many binary models, so they
 # are scored as a group and by their own probability instead
-# (9.evaluate_one_vs_dmso_models; utils/src/treatment_model_utils/one_vs_dmso.py):
+# (10.evaluate_one_vs_dmso_models; utils/src/treatment_model_utils/one_vs_dmso.py):
 # p_predicted is the share of a class's cells that the task's models together
 # call that class; mean_probability is the model's mean probability of its class.
 model_score_labels <- c(p_predicted = "P(predicted as class)", mean_probability = "Mean P(class)")
@@ -606,7 +606,7 @@ plot_cross_test_heatmap <- function(
     patient = "pooled", base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
     #' Every model (rows) tested on every treatment (columns), from
-    #' 9.evaluate_one_vs_dmso_models: a name of model_score_labels on the
+    #' 10.evaluate_one_vs_dmso_models: a name of model_score_labels on the
     #' tested treatment's cells. With p_predicted, a row is how often each
     #' treatment is called the model's class. Black outlines mark the
     #' treatments a model was trained on. Grey: too few shared cells for a
@@ -660,7 +660,7 @@ plot_target_confusion <- function(
     confusion_df, scope = "all_patients", base_size = 16, label_size = base_size / 4.5, title = NULL
 ) {
     #' True target (rows) against the target the target models together call
-    #' each test cell (columns), from 9.evaluate_one_vs_dmso_models. Rows add
+    #' each test cell (columns), from 10.evaluate_one_vs_dmso_models. Rows add
     #' up to 1; the diagonal (black outline) is each target's
     #' P(predicted as class). Same fill scale as the other score heatmaps.
     class_levels <- c("DMSO", model_levels(setdiff(confusion_df$Metadata_true, "DMSO"), "target"))
@@ -817,7 +817,7 @@ channel_colours <- c(DNA = "#00A6D6", ER = "#00A651", AGP = "#CC00CC", Mito = "#
 
 plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um = 10) {
     #' Montage of correct and incorrect single-cell predictions, from the long
-    #' pixel table written by 16.extract_moa_single_cell_crops (one row per
+    #' pixel table written by 22.extract_moa_single_cell_crops (one row per
     #' pixel; the colour column is already composited): one column per true
     #' target/MOA class, ordered from the most to the least accurate class
     #' (left to right), correct examples above incorrect ones. Every crop has
@@ -911,7 +911,7 @@ plot_moa_crops <- function(crops_df, base_size = 16, title = NULL, scalebar_um =
 
 read_shuffled_metrics <- function(module_dir, profile_sets, family = "mlp") {
     #' Test scores of every real model of a family and its shuffled-feature
-    #' versions (13.evaluate_shuffled_models), for the given profile sets.
+    #' versions (14.evaluate_shuffled_models), for the given profile sets.
     #' Sets that have not been run yet are reported and left out.
     paths <- setNames(
         file.path(module_path(module_dir, "model_results"), profile_sets, family, "shuffled_model_metrics.parquet"),

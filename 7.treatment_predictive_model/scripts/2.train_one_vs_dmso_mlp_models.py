@@ -15,7 +15,7 @@
 #
 # **Split and tuning.** The module's shared random 70/30 single-cell split (`0.generate_data_splits.ipynb`). Hyperparameters are tuned with Optuna on random-cell CV folds of the model's train cells (ROC AUC), with the same settings as the other binary models (`1.train_binary_mlp_models.ipynb`). Cells of one well are in both train and test, so test scores do not measure generalization to new wells.
 #
-# **This notebook only trains.** It never loads the features of a test cell; every model is tested on every treatment in `9.evaluate_one_vs_dmso_models.ipynb`.
+# **This notebook only trains.** It never loads the features of a test cell; every model is tested on every treatment in `10.evaluate_one_vs_dmso_models.ipynb`.
 
 # In[ ]:
 

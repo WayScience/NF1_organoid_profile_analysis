@@ -11,7 +11,7 @@
 #
 # Models covered: the cytotoxic and MEKi models and the one-vs-DMSO models of every treatment and target, in both scopes and both families (`1`, `2`, `3`).
 #
-# **This notebook only trains.** It never loads the features of a test cell; the saved models are scored on the real models' test cells in `13.evaluate_shuffled_models.ipynb`.
+# **This notebook only trains.** It never loads the features of a test cell; the saved models are scored on the real models' test cells in `14.evaluate_shuffled_models.ipynb`.
 
 # In[ ]:
 

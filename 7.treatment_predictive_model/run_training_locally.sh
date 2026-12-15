@@ -70,7 +70,9 @@ for profile_set in $(printf "%s" "${TREATMENT_MODEL_PROFILE_SETS:-$default_profi
 done
 model_families=(mlp elastic_net)
 
-# training: never loads the features of a test cell
+########################################################################
+# Training
+########################################################################
 train_steps=(
     0.generate_data_splits.py
     # cytotoxic and MEKi vs. DMSO, per patient and across patients
@@ -82,26 +84,27 @@ train_steps=(
     # every model above refit on shuffled features
     4.train_shuffled_models.py
     # every all-patient model without one patient, for each patient
-    29.train_leave_one_patient_out_models.py
+    5.train_leave_one_patient_out_models.py
 )
-
+########################################################################
 # testing and plotting, for each model family
+########################################################################
 test_steps=(
-    5.evaluate_binary_models.py
-    6.plot_binary_model_performance.r
-    7.infer_binary_models.py
-    8.plot_binary_model_inference.r
+    6.evaluate_binary_models.py
+    7.plot_binary_model_performance.r
+    8.infer_binary_models.py
+    9.plot_binary_model_inference.r
     # each one-vs-DMSO model is tested on every treatment
-    9.evaluate_one_vs_dmso_models.py
-    10.plot_one_vs_dmso_models.r
+    10.evaluate_one_vs_dmso_models.py
+    11.plot_one_vs_dmso_models.r
     # per-patient vs. all-patient models
-    11.compile_scope_comparison.py
-    12.plot_scope_comparison.r
+    12.compile_scope_comparison.py
+    13.plot_scope_comparison.r
     # shuffled-feature baselines (drawn by 18, 20, 23, 25)
-    13.evaluate_shuffled_models.py
+    14.evaluate_shuffled_models.py
     # all-patient models on patients they never saw
-    30.evaluate_leave_one_patient_out.py
-    31.plot_leave_one_patient_out.r
+    15.evaluate_leave_one_patient_out.py
+    16.plot_leave_one_patient_out.r
 )
 
 failed_steps=()
@@ -125,8 +128,9 @@ report_failures() {
         exit 1
     fi
 }
-
-# ---- training ----
+########################################################################
+# ---- Run training ----
+########################################################################
 for profile_set in "${profile_sets[@]}"; do
     export TREATMENT_MODEL_PROFILE_SET="$profile_set"
     for step in "${train_steps[@]}"; do
@@ -138,7 +142,9 @@ if [ "${#failed_steps[@]}" -gt 0 ]; then
 fi
 report_failures
 
-# ---- testing and plotting, per profile set ----
+#########################################################################
+# ---- run testing and plotting, per profile set ----
+#########################################################################
 for profile_set in "${profile_sets[@]}"; do
     export TREATMENT_MODEL_PROFILE_SET="$profile_set"
     for family in "${model_families[@]}"; do
@@ -147,35 +153,37 @@ for profile_set in "${profile_sets[@]}"; do
             run_step "$step"
         done
         if [ "$family" = elastic_net ]; then
-            run_step 14.calculate_feature_importances.py
-            run_step 15.plot_feature_importances.r
+            run_step 17.calculate_feature_importances.py
+            run_step 18.plot_feature_importances.r
             # features shared by patients / treatments, or unique to one model
-            run_step 26.calculate_feature_importance_sharing.py
-            run_step 27.plot_feature_importance_sharing.r
+            run_step 19.calculate_feature_importance_sharing.py
+            run_step 20.plot_feature_importance_sharing.r
             # clustered heatmap of every feature x patient x treatment
-            run_step 28.plot_feature_importance_heatmap.r
+            run_step 21.plot_feature_importance_heatmap.r
         fi
         # single-cell crops for the Figure 5 panel (needs the image data mount)
         if [ "$profile_set" = zedprofiler_sc_3D ] && [ "$family" = mlp ]; then
-            run_step 16.extract_moa_single_cell_crops.py
+            run_step 22.extract_moa_single_cell_crops.py
         fi
         # Figure 5 layout for these models (3D ZEDProfiler MLPs = Figure 5 itself)
-        run_step 17.assembled_figure.r
+        run_step 23.assembled_figure.r
     done
     unset TREATMENT_MODEL_FAMILY
 done
 unset TREATMENT_MODEL_PROFILE_SET
 
+#########################################################################
 # ---- figures that read several profile sets (MLPs unless noted) ----
-run_step 18.supplemental_performance_figure.r
-run_step 19.compile_featurization_comparison.py
-run_step 20.plot_featurization_comparison.r
-run_step 21.compile_profile_set_model_comparison.py
-run_step 22.plot_profile_set_model_comparison.r
+#########################################################################
+run_step 24.supplemental_performance_figure.r
+run_step 25.compile_featurization_comparison.py
+run_step 26.plot_featurization_comparison.r
+run_step 27.compile_profile_set_model_comparison.py
+run_step 28.plot_profile_set_model_comparison.r
 # both families
-run_step 23.plot_shuffled_models.r
-run_step 24.compile_model_family_comparison.py
-run_step 25.plot_model_family_comparison.r
+run_step 29.plot_shuffled_models.r
+run_step 30.compile_model_family_comparison.py
+run_step 31.plot_model_family_comparison.r
 
 report_failures
 echo "7.treatment_predictive_model pipeline complete."

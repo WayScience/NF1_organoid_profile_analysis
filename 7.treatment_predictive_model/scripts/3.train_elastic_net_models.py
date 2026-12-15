@@ -4,7 +4,7 @@
 # # Train the elastic nets
 # Every MLP of this module (`1.train_binary_mlp_models.ipynb`, `2.train_one_vs_dmso_mlp_models.ipynb`) has an elastic-net counterpart, trained on the same cells: the cytotoxic and MEKi models and the one-vs-DMSO models of every treatment + dose and target, per patient and across all patients.
 #
-# An elastic net is a linear model. It cannot use interactions between features, but its coefficients show **which features** separate treated from DMSO cells, and its L1 penalty sets most of them to zero. The coefficients are collected in `14.calculate_feature_importances.ipynb`. How much of the signal a linear model captures is measured in `24.compile_model_family_comparison.ipynb`.
+# An elastic net is a linear model. It cannot use interactions between features, but its coefficients show **which features** separate treated from DMSO cells, and its L1 penalty sets most of them to zero. The coefficients are collected in `17.calculate_feature_importances.ipynb`. How much of the signal a linear model captures is measured in `30.compile_model_family_comparison.ipynb`.
 #
 # - **Model** (`treatment_model_utils.elastic_net`): logistic regression with a class-balanced loss, like the MLPs, and an L1 + L2 penalty, solved in PyTorch on the GPU.
 # - **Scaling.** Features are z-scored on the model's own train cells (again in every fold), so that every feature is penalized alike and coefficients can be compared: log-odds of "treated" per SD of the feature.

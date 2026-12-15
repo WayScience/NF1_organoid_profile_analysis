@@ -12,7 +12,7 @@ Every model is **binary** (treated vs. DMSO) and is trained on single cells, nev
 Each one exists in two families: a neural network (**MLP**), which can use any pattern in the features, and an **elastic net**, a linear model whose coefficients give the feature importances.
 The main results are Figure 5 (`figures/assembled_ml_summary_figure.pdf`) and its supplement (`figures/supplemental_performance_figure.pdf`), both from the MLPs.
 
-> **Read the scores with this in mind.** Train and test cells are a random 70/30 split of single cells, so cells from the same well are in both. The scores measure how well a model recognizes held-out *cells*, not how well it generalizes to new wells, and they can include well effects. How well the all-patient models generalize to a new *patient* is tested separately (steps 29-31).
+> **Read the scores with this in mind.** Train and test cells are a random 70/30 split of single cells, so cells from the same well are in both. The scores measure how well a model recognizes held-out *cells*, not how well it generalizes to new wells, and they can include well effects. How well the all-patient models generalize to a new *patient* is tested separately (steps 5, 15 and 16).
 
 ## The models
 
@@ -28,7 +28,7 @@ The `cytotoxic` and `meki` models are called the *binary control models*; the `t
 
 ## Walkthrough
 
-**All training comes before any testing.** Steps 0-4 and 29 run for every profile set, and only then are test cells scored.
+**All training comes before any testing.** Steps 0-5 run for every profile set, and only then are test cells scored.
 The training steps never load the features of a test cell. They read only the test labels, to leave out models that could not be tested.
 
 ```text
@@ -36,22 +36,22 @@ TRAIN   0 split ─┬─> 1 MLPs: cytotoxic, MEKi ──────┬─> 4 s
                  ├─> 2 MLPs: treatment, target ────┤     of every model
                  └─> 3 elastic nets: every model ──┘
 
-        29 all-patient models without one patient
+        5 all-patient models without one patient
 
-TEST    5 score ─────────────> 6 plot        cytotoxic / MEKi models
-(per    7 every treatment ───> 8 plot        ... applied to every treatment
-family) 9 cross-test ────────> 10 plot       treatment / target models
-        11 compare scopes ───> 12 plot       per-patient vs. all-patient models
-        13 score shuffled-feature models
-        30 score unseen patients ─> 31 plot  all-patient models
+TEST    6 score ─────────────> 7 plot        cytotoxic / MEKi models
+(per    8 every treatment ───> 9 plot        ... applied to every treatment
+family) 10 cross-test ───────> 11 plot       treatment / target models
+        12 compare scopes ───> 13 plot       per-patient vs. all-patient models
+        14 score shuffled-feature models
+        15 score unseen patients ─> 16 plot  all-patient models
 
-        14 importances ──────> 15 plot       elastic nets only
-        26 shared / unique ──> 27 plot       elastic nets only
-                               28 heatmap    elastic nets only
-        16 cell crops ───────> 17 Figure 5
+        17 importances ──────> 18 plot       elastic nets only
+        19 shared / unique ──> 20 plot       elastic nets only
+                               21 heatmap    elastic nets only
+        22 cell crops ───────> 23 Figure 5
 
-COMPARE 18 supplement    19 ─> 20, 21 ─> 22 profile sets
-        23 real vs. shuffled                 24 ─> 25 MLP vs. elastic net
+COMPARE 24 supplement    25 ─> 26, 27 ─> 28 profile sets
+        29 real vs. shuffled                 30 ─> 31 MLP vs. elastic net
 ```
 
 ### 1. Split the cells (step 0)
@@ -61,7 +61,7 @@ The replicate `NF0037_T1_CQ1` and cells with missing feature values are left out
 All models of a profile set, in both families, share this one split.
 It is saved as row positions in the unfiltered profile file, so a split is only valid for the exact file it was made from.
 
-### 2. Train every model (steps 1-4, 29)
+### 2. Train every model (steps 1-5)
 
 Steps 1 and 2 train the MLPs.
 Per-patient models are trained because patients can differ in both baseline and response.
@@ -74,53 +74,53 @@ Step 3 trains an elastic net on the same cells as each MLP.
 Step 4 refits every model 5 times after each feature is permuted across its training cells, with the hyperparameters of the real model.
 Labels are not shuffled. A real model is informative only as far as it beats these versions.
 
-Step 29 trains every all-patient model again without one patient, for each patient, with new hyperparameters that are also chosen without that patient.
+Step 5 trains every all-patient model again without one patient, for each patient, with new hyperparameters that are also chosen without that patient.
 NF0014_T1 and NF0014_T2 are two tumors of one patient and are left out together.
 
-### 3. Score the binary control models (steps 5-8)
+### 3. Score the binary control models (steps 6-9)
 
-Step 5 scores the train and test cells of each `cytotoxic` and `meki` model.
-Step 7 applies each patient's two models to all of that patient's cells, for every treatment.
+Step 6 scores the train and test cells of each `cytotoxic` and `meki` model.
+Step 8 applies each patient's two models to all of that patient's cells, for every treatment.
 This gives a cytotoxic-like and a MEKi-like probability per cell, plus the cell's distance from the patient's DMSO centroid.
 Cells far from DMSO that are not cytotoxic-like are candidates for a non-toxic, treatment-specific response.
 
-Step 7 scores train **and** test cells. For the treatments a model was trained on, use the test scores of step 5 to judge performance, not these values.
+Step 8 scores train **and** test cells. For the treatments a model was trained on, use the test scores of step 6 to judge performance, not these values.
 
-### 4. Cross-test the one-vs-DMSO models (steps 9-10)
+### 4. Cross-test the one-vs-DMSO models (steps 10-11)
 
 Every model is tested on the test cells of **every** treatment, including the drug's other dose, which a `treatment` model never saw.
 A high score on a different treatment means that the two share a phenotype.
 
-### 5. Compare scopes, check against shuffled features and test on new patients (steps 11-13, 30-31)
+### 5. Compare scopes, check against shuffled features and test on new patients (steps 12-16)
 
-Step 11 scores the per-patient and all-patient models on the same test cells and compares them with a paired Wilcoxon signed-rank test across patients.
-Step 13 scores the shuffled-feature versions on the real models' test cells.
+Step 12 scores the per-patient and all-patient models on the same test cells and compares them with a paired Wilcoxon signed-rank test across patients.
+Step 14 scores the shuffled-feature versions on the real models' test cells.
 
-Steps 30-31 score each all-patient model on a patient it never saw, and compare it with the all-patient and per-patient models on the same test cells.
+Steps 15-16 score each all-patient model on a patient it never saw, and compare it with the all-patient and per-patient models on the same test cells.
 A large drop means that the model relies on having seen the patient.
 Only the models leave the patient out: the profiles were normalized and their features selected before this module, with every patient.
 
-### 6. Read the feature importances (steps 14-15, 26-28)
+### 6. Read the feature importances (steps 17-21)
 
-Step 14 collects the coefficients of every elastic net in one table, and step 15 plots them. See [Feature importances](#feature-importances).
+Step 17 collects the coefficients of every elastic net in one table, and step 18 plots them. See [Feature importances](#feature-importances).
 
-Steps 26-27, which run right after step 15, compare the top 25 features of the per-patient elastic nets.
+Steps 19-20, which run right after step 18, compare the top 25 features of the per-patient elastic nets.
 They sort each feature into one of four groups: shared by patients and treatments, treatment-specific, patient-specific, or unique to one patient x treatment.
 A feature counts as shared only if it recurs in more models than expected by chance, and strongly correlated features count as the same feature.
 All models of a patient share the same DMSO cells, so patient-specific features can reflect the patient's controls as much as its response.
 
-### 7. Assemble the figures (steps 16-18)
+### 7. Assemble the figures (steps 22-24)
 
-Step 16 picks example cells that the target models called correctly and incorrectly, and crops them from the images.
-Steps 17 and 18 build Figure 5 and its supplement from saved results; they do not recompute any score.
+Step 22 picks example cells that the target models called correctly and incorrectly, and crops them from the images.
+Steps 23 and 24 build Figure 5 and its supplement from saved results; they do not recompute any score.
 
-### 8. Compare profile sets and model families (steps 19-25)
+### 8. Compare profile sets and model families (steps 25-31)
 
-Steps 19-20 compare the profile sets on matched models (2D vs. 3D, and shallow vs. deep cells).
-Steps 21-22 rank the sets per patient and test the ranking with a Friedman test.
-Sets differ in which cells, and so which models, they contain, so prefer the matched comparison of step 20 when a difference is small.
+Steps 25-26 compare the profile sets on matched models (2D vs. 3D, and shallow vs. deep cells).
+Steps 27-28 rank the sets per patient and test the ranking with a Friedman test.
+Sets differ in which cells, and so which models, they contain, so prefer the matched comparison of step 26 when a difference is small.
 
-Steps 24-25 compare the MLP and the elastic net of each model on the same test cells.
+Steps 30-31 compare the MLP and the elastic net of each model on the same test cells.
 Where the elastic net does as well, its importances summarize what can be predicted. Where it does worse, they cover only the linear part of the signal.
 
 ## How a model is trained
@@ -179,10 +179,10 @@ How to read them:
 
 ## Profile sets and model families
 
-Steps 0-17 and 26-31 run on one profile set at a time, chosen with the `TREATMENT_MODEL_PROFILE_SET` environment variable.
+Steps 0-23 run on one profile set at a time, chosen with the `TREATMENT_MODEL_PROFILE_SET` environment variable.
 The default is `zedprofiler_sc_3D`, the set behind Figure 5.
 Sets are defined in `utils/src/treatment_model_utils/profile_sets.py`.
-Steps 5-13, 17 and 30-31 also run on one model family at a time, chosen with `TREATMENT_MODEL_FAMILY` (`mlp`, the default, or `elastic_net`).
+Steps 6-16 and 23 also run on one model family at a time, chosen with `TREATMENT_MODEL_FAMILY` (`mlp`, the default, or `elastic_net`).
 
 | Profile set | Profiles | Notes |
 |-------------|----------|-------|
@@ -212,35 +212,35 @@ Python steps run in the `uv` environment and R (ggplot2) steps run in the `uvr` 
 | `2.train_one_vs_dmso_mlp_models` | Python | `treatment` and `target` MLPs, both scopes | `mlp/one_vs_dmso/*.pt`, `one_vs_dmso_hparam_search.parquet` |
 | `3.train_elastic_net_models` | Python | The elastic net of every model | `elastic_net/{binary,one_vs_dmso}/*.pt`, `{binary,one_vs_dmso}_hparam_search.parquet` |
 | `4.train_shuffled_models` | Python | Refits every model of both families on shuffled features | `<family>/shuffled/{binary,one_vs_dmso}/*.pt` |
-| `29.train_leave_one_patient_out_models` | Python | Every all-patient model without one patient, for each patient (both families) | `<family>/leave_one_patient_out/{binary,one_vs_dmso}/*.pt`, `leave_one_patient_out_hparam_search.parquet` |
+| `5.train_leave_one_patient_out_models` | Python | Every all-patient model without one patient, for each patient (both families) | `<family>/leave_one_patient_out/{binary,one_vs_dmso}/*.pt`, `leave_one_patient_out_hparam_search.parquet` |
 | **Testing** | | | |
-| `5.evaluate_binary_models` | Python | Scores the train and test cells of the binary control models | `binary_{predictions,pr_curve_points,evaluation_summary}.parquet` |
-| `6.plot_binary_model_performance` | R | Hyperparameter search, precision-recall curves, scores, confusion matrices | `binary_performance.pdf` |
-| `7.infer_binary_models` | Python | Scores every cell of every treatment | `binary_all_treatments_inference.parquet`, per-treatment summaries |
-| `8.plot_binary_model_inference` | R | Plots for step 7 | `binary_inference.pdf` |
-| `9.evaluate_one_vs_dmso_models` | Python | Tests every model on every treatment | `one_vs_dmso_{predictions,cross_test,performance,target_confusion}.parquet` |
-| `10.plot_one_vs_dmso_models` | R | Plots for step 9 | `one_vs_dmso_models.pdf` |
-| `11.compile_scope_comparison` | Python | Scores and tests per-patient vs. all-patient models | `scope_comparison_{metrics,tests,tuning_vs_test}.parquet` |
-| `12.plot_scope_comparison` | R | Plots for step 11 | `scope_comparison.pdf` |
-| `13.evaluate_shuffled_models` | Python | Scores the shuffled-feature models next to the real ones | `shuffled_model_metrics.parquet` |
-| `30.evaluate_leave_one_patient_out` | Python | Scores those models on the patient they never saw, next to the all-patient and per-patient models | `leave_one_patient_out_{predictions,metrics,tests}.parquet` |
-| `31.plot_leave_one_patient_out` | R | Plots for step 30 | `leave_one_patient_out.pdf` |
-| `14.calculate_feature_importances` | Python | Coefficients of every elastic net; a second table has the per-patient treatment models only, with drug, dose, patient and target columns | `feature_importances.parquet`, `patient_treatment_feature_importances.parquet` |
-| `15.plot_feature_importances` | R | Plots for step 14 | `feature_importances.pdf` |
-| `26.calculate_feature_importance_sharing` | Python | Which top features are shared by patients or treatments, and which are unique; runs after step 15 | `feature_sharing.parquet`, `feature_sharing_summary.parquet` |
-| `27.plot_feature_importance_sharing` | R | Plots for step 26 | `feature_importance_sharing.pdf` |
-| `28.plot_feature_importance_heatmap` | R | Clustered heatmap of every feature in every patient x treatment model | `feature_importance_heatmap.pdf` |
-| `16.extract_moa_single_cell_crops` | Python | Example cells for Figure 5 (its MLPs only; needs the image data) | `one_vs_dmso_target_crops.parquet` |
-| `17.assembled_figure` | R | Figure 5, and the same layout without crops for every other set and family | `figures/assembled_ml_summary_figure.pdf`, `assembled_ml_summary_figure.pdf` |
+| `6.evaluate_binary_models` | Python | Scores the train and test cells of the binary control models | `binary_{predictions,pr_curve_points,evaluation_summary}.parquet` |
+| `7.plot_binary_model_performance` | R | Hyperparameter search, precision-recall curves, scores, confusion matrices | `binary_performance.pdf` |
+| `8.infer_binary_models` | Python | Scores every cell of every treatment | `binary_all_treatments_inference.parquet`, per-treatment summaries |
+| `9.plot_binary_model_inference` | R | Plots for step 8 | `binary_inference.pdf` |
+| `10.evaluate_one_vs_dmso_models` | Python | Tests every model on every treatment | `one_vs_dmso_{predictions,cross_test,performance,target_confusion}.parquet` |
+| `11.plot_one_vs_dmso_models` | R | Plots for step 10 | `one_vs_dmso_models.pdf` |
+| `12.compile_scope_comparison` | Python | Scores and tests per-patient vs. all-patient models | `scope_comparison_{metrics,tests,tuning_vs_test}.parquet` |
+| `13.plot_scope_comparison` | R | Plots for step 12 | `scope_comparison.pdf` |
+| `14.evaluate_shuffled_models` | Python | Scores the shuffled-feature models next to the real ones | `shuffled_model_metrics.parquet` |
+| `15.evaluate_leave_one_patient_out` | Python | Scores those models on the patient they never saw, next to the all-patient and per-patient models | `leave_one_patient_out_{predictions,metrics,tests}.parquet` |
+| `16.plot_leave_one_patient_out` | R | Plots for step 15 | `leave_one_patient_out.pdf` |
+| `17.calculate_feature_importances` | Python | Coefficients of every elastic net; a second table has the per-patient treatment models only, with drug, dose, patient and target columns | `feature_importances.parquet`, `patient_treatment_feature_importances.parquet` |
+| `18.plot_feature_importances` | R | Plots for step 17 | `feature_importances.pdf` |
+| `19.calculate_feature_importance_sharing` | Python | Which top features are shared by patients or treatments, and which are unique; runs after step 18 | `feature_sharing.parquet`, `feature_sharing_summary.parquet` |
+| `20.plot_feature_importance_sharing` | R | Plots for step 19 | `feature_importance_sharing.pdf` |
+| `21.plot_feature_importance_heatmap` | R | Clustered heatmap of every feature in every patient x treatment model | `feature_importance_heatmap.pdf` |
+| `22.extract_moa_single_cell_crops` | Python | Example cells for Figure 5 (its MLPs only; needs the image data) | `one_vs_dmso_target_crops.parquet` |
+| `23.assembled_figure` | R | Figure 5, and the same layout without crops for every other set and family | `figures/assembled_ml_summary_figure.pdf`, `assembled_ml_summary_figure.pdf` |
 | **Across profile sets** | | | |
-| `18.supplemental_performance_figure` | R | Supplement to Figure 5 | `figures/supplemental_performance_figure.pdf` |
-| `19.compile_featurization_comparison` | Python | Gathers the MLP scores of every set | `model_results/featurization_comparison/` |
-| `20.plot_featurization_comparison` | R | 2D vs. 3D and depth comparisons | `figures/featurization_comparison.pdf`, `figures/featurization_comparison_summary_figure.pdf` |
-| `21.compile_profile_set_model_comparison` | Python | Ranks the sets per patient, with Friedman tests (MLPs) | `model_results/profile_set_comparison/` |
-| `22.plot_profile_set_model_comparison` | R | Plots for step 21 | `figures/profile_set_model_comparison.pdf` |
-| `23.plot_shuffled_models` | R | Real vs. shuffled models, every set and both families | `figures/shuffled_model_comparison.pdf` |
-| `24.compile_model_family_comparison` | Python | MLP vs. elastic net scores, with paired tests | `model_results/model_family_comparison/` |
-| `25.plot_model_family_comparison` | R | Plots for step 24: all sets, and which family is better on each set | `figures/model_family_comparison.pdf`, `figures/<set>/model_family_comparison.pdf` |
+| `24.supplemental_performance_figure` | R | Supplement to Figure 5 | `figures/supplemental_performance_figure.pdf` |
+| `25.compile_featurization_comparison` | Python | Gathers the MLP scores of every set | `model_results/featurization_comparison/` |
+| `26.plot_featurization_comparison` | R | 2D vs. 3D and depth comparisons | `figures/featurization_comparison.pdf`, `figures/featurization_comparison_summary_figure.pdf` |
+| `27.compile_profile_set_model_comparison` | Python | Ranks the sets per patient, with Friedman tests (MLPs) | `model_results/profile_set_comparison/` |
+| `28.plot_profile_set_model_comparison` | R | Plots for step 27 | `figures/profile_set_model_comparison.pdf` |
+| `29.plot_shuffled_models` | R | Real vs. shuffled models, every set and both families | `figures/shuffled_model_comparison.pdf` |
+| `30.compile_model_family_comparison` | Python | MLP vs. elastic net scores, with paired tests | `model_results/model_family_comparison/` |
+| `31.plot_model_family_comparison` | R | Plots for step 30: all sets, and which family is better on each set | `figures/model_family_comparison.pdf`, `figures/<set>/model_family_comparison.pdf` |
 
 Outputs listed without a top folder are in:
 
@@ -253,7 +253,7 @@ Outputs listed without a top folder are in:
 ## Running
 
 You need the profiles in `data/` (module 0). Use a GPU: retraining every profile set takes many hours.
-Step 16 also needs the raw images and segmentation masks.
+Step 22 also needs the raw images and segmentation masks.
 
 ```bash
 source uv_setup.sh                                   # once: uv + uvr environments and Jupyter kernels

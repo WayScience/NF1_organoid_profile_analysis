@@ -7,11 +7,11 @@
 # - **`cytotoxic`**: DMSO (0) vs. the cytotoxic controls Staurosporine and Digoxin (1).
 # - **`meki`**: DMSO (0) vs. the MEK1/2 inhibitors Binimetinib, Mirdametinib, Selumetinib, and Trametinib (1), both doses.
 #
-# Each task has one model **per patient**, since patients are expected to differ in their baseline (DMSO) and treatment-response morphology, and one model **across all patients**. `11.compile_scope_comparison.ipynb` compares the two scopes.
+# Each task has one model **per patient**, since patients are expected to differ in their baseline (DMSO) and treatment-response morphology, and one model **across all patients**. `12.compile_scope_comparison.ipynb` compares the two scopes.
 #
 # Each model is a scikit-learn `Pipeline` with one `TorchMLPClassifier` step (`treatment_model_utils.mlp`): a multilayer perceptron (fully connected neural network) trained in PyTorch on the GPU. Features are not re-scaled - every profile set is already normalized. Its hyperparameters (number of hidden layers, first-layer width, dropout, batch norm, activation, optimizer, learning rate, SGD momentum, weight decay, batch size) are tuned with Optuna (seeded TPE sampler with a median pruner). Every model trains for up to 1000 epochs on a cosine learning-rate schedule and stops early on held-out inner validation cells. Each trial is scored by cross-validation on random train cells, and the best trial is refit on all of them.
 #
-# **This notebook only trains.** It never loads the features of a test cell; models are scored in `5.evaluate_binary_models.ipynb` and applied to every treatment in `7.infer_binary_models.ipynb`. The split (`0.generate_data_splits.ipynb`) is a random 70/30 single-cell split: cells of one well are in several folds and in both train and test, so scores do not measure generalization to new wells.
+# **This notebook only trains.** It never loads the features of a test cell; models are scored in `6.evaluate_binary_models.ipynb` and applied to every treatment in `8.infer_binary_models.ipynb`. The split (`0.generate_data_splits.ipynb`) is a random 70/30 single-cell split: cells of one well are in several folds and in both train and test, so scores do not measure generalization to new wells.
 
 # In[ ]:
 
