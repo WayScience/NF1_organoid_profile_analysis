@@ -70,7 +70,7 @@ feature_columns <- feature_columns[!vapply(df[feature_columns], function(x) all(
 df <- df[stats::complete.cases(df[, feature_columns]), ]
 
 metadata <- df[, metadata_columns]
-metadata$Metadata_Biology_TumorType <- tumor_type_lookup[metadata$Metadata_Biology_PatientTumor]
+metadata <- add_tumor_type(metadata, root_dir)
 missing_dose <- is.na(metadata$Metadata_Experiment_Dose) | is.na(metadata$Metadata_Experiment_Unit)
 metadata$dose_label <- ifelse(
     missing_dose, "None", paste0(metadata$Metadata_Experiment_Dose, metadata$Metadata_Experiment_Unit)
@@ -108,7 +108,8 @@ annotation_legend <- function(title, values, colors, ncol = 1) {
 
 # patients named with their tumour type, e.g. "SARCO219_T2 (MPNST)"
 patients <- sort(unique(metadata$Metadata_Biology_PatientTumor))
-patient_labels <- setNames(paste0(patients, " (", tumor_type_lookup[patients], ")"), patients)
+patient_tumor_types <- tumor_type_lookup_for(patients, root_dir)
+patient_labels <- setNames(paste0(patients, " (", patient_tumor_types[patients], ")"), patients)
 metadata$patient_label <- unname(patient_labels[metadata$Metadata_Biology_PatientTumor])
 top_colors <- list(
     Treatment = custom_treatment_palette,
@@ -243,11 +244,11 @@ draw_title <- function(title, tag) {
 
 # patients ordered by tumor type, then name; each patient is a slice of its own
 patient_levels <- unname(patient_labels[order(
-    match(tumor_type_lookup[patients], names(tumor_type_palette)), patients
+    match(patient_tumor_types[patients], names(tumor_type_palette)), patients
 )])
 patient_split <- factor(metadata$patient_label, levels = patient_levels)
 # gaps between slices: wider where the tumor type changes
-slice_tumor_types <- tumor_type_lookup[names(patient_labels)[match(patient_levels, patient_labels)]]
+slice_tumor_types <- patient_tumor_types[names(patient_labels)[match(patient_levels, patient_labels)]]
 slice_tumor_types <- slice_tumor_types[patient_levels %in% metadata$patient_label]
 patient_gaps <- unit(ifelse(head(slice_tumor_types, -1) != tail(slice_tumor_types, -1), 4, 0.8), "mm")
 

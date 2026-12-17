@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 PROFILE_SET_ENV_VAR = "TREATMENT_MODEL_PROFILE_SET"
+MODEL_FAMILY_ENV_VAR = "TREATMENT_MODEL_FAMILY"
 # every profile set has this column after load_profiles (2D is renamed onto it)
 WELL_COL = "Metadata_Experiment_Well"
 PATIENT_COL = "Metadata_Biology_PatientTumor"
@@ -22,6 +23,11 @@ PATIENT_COL = "Metadata_Biology_PatientTumor"
 WELL_FOV_COL = "Metadata_Experiment_WellFOV"
 ORGANOID_COL = "Metadata_Object_ParentOrganoid"
 DEFAULT_PROFILE_SET = "zedprofiler_sc_3D"
+
+# model family -> display label. Every model exists in both families, trained
+# on the same cells.
+MODEL_FAMILIES = {"mlp": "MLP", "elastic_net": "Elastic net"}
+DEFAULT_MODEL_FAMILY = "mlp"
 
 # cell centroid z slice, used to split ZEDProfiler cells by depth
 Z_CENTER_COL = "Metadata_Location_Cell_CenterZ"
@@ -130,6 +136,16 @@ def get_profile_set() -> str:
     return profile_set
 
 
+def get_model_family() -> str:
+    """The model family to evaluate, from the environment (default: MLP)."""
+    family = os.environ.get(MODEL_FAMILY_ENV_VAR, DEFAULT_MODEL_FAMILY)
+    if family not in MODEL_FAMILIES:
+        raise ValueError(
+            f"Unknown model family {family!r}; expected one of {list(MODEL_FAMILIES)}"
+        )
+    return family
+
+
 def cv_groups(df: pd.DataFrame, profile_set: str) -> np.ndarray:
     """Cross-validation group of each cell: every cell is its own group.
 
@@ -202,6 +218,52 @@ def filter_profile_rows(df: pd.DataFrame, profile_set: str) -> pd.DataFrame:
     return df[keep]
 
 
+def load_split_cells(
+    root_dir: pathlib.Path, profile_set: str, feature_splits: tuple[str, ...]
+) -> tuple[dict[str, np.ndarray], dict[str, pd.DataFrame], list[str]]:
+    """The cells of a profile set's train / test split.
+
+    Parameters
+    ----------
+    root_dir : pathlib.Path
+        Git root directory.
+    profile_set : str
+        Name of the profile set.
+    feature_splits : tuple of str
+        Splits to return features for. Training steps pass ``("train",)``, so
+        they never hold the features of a test cell.
+
+    Returns
+    -------
+    (dict, dict, list of str)
+        Features per split in ``feature_splits`` (cells, features); metadata
+        of both splits, whose index is the row in the feature array and whose
+        ``cell_idx`` is the position in the unfiltered profile file; and the
+        feature names.
+    """
+    split_idx = pd.read_parquet(
+        profile_set_paths(root_dir, profile_set)["split_idx"].resolve(strict=True)
+    )
+    df = load_profiles(root_dir, profile_set)
+    is_metadata = df.columns.str.startswith("Metadata_")
+    feature_cols = df.columns[~is_metadata].tolist()
+    features, cells = {}, {}
+    for split in ("train", "test"):
+        positions = split_idx[f"{split}_idx"].dropna().astype(int).to_numpy()
+        # .loc before .iloc, so metadata stays a narrow table
+        cells[split] = (
+            df.loc[:, is_metadata]
+            .iloc[positions]
+            .assign(cell_idx=positions)
+            .reset_index(drop=True)
+        )
+        if split in feature_splits:
+            features[split] = (
+                df.loc[:, ~is_metadata].iloc[positions].to_numpy(dtype=np.float32)
+            )
+    return features, cells, feature_cols
+
+
 def module_subdir(root_dir: pathlib.Path, kind: str, *parts: str) -> pathlib.Path:
     """An output folder of 7.treatment_predictive_model.
 
@@ -211,17 +273,28 @@ def module_subdir(root_dir: pathlib.Path, kind: str, *parts: str) -> pathlib.Pat
     return (module_dir / kind).joinpath(*parts)
 
 
-def profile_set_paths(root_dir: pathlib.Path, profile_set: str) -> dict:
-    """Per-profile-set output locations inside 7.treatment_predictive_model."""
-    data_splits_dir, trained_models, model_results = (
-        module_subdir(root_dir, kind, profile_set)
-        for kind in ("data_splits", "trained_models", "model_results")
-    )
+def profile_set_paths(
+    root_dir: pathlib.Path, profile_set: str, family: str = DEFAULT_MODEL_FAMILY
+) -> dict:
+    """Output locations of a profile set (and model family) of the module.
+
+    The data split is shared by both families; models and results are not.
+    ``profiles`` is the set's profile parquet: pass it to ``is_cached`` so that
+    re-normalizing or re-featurizing a set invalidates the models trained on it,
+    which the split file alone does not (its modification time is kept when the
+    stratification is unchanged).
+    """
+    if family not in MODEL_FAMILIES:
+        raise ValueError(f"Unknown model family {family!r}")
+    data_splits_dir = module_subdir(root_dir, "data_splits", profile_set)
+    trained_models = module_subdir(root_dir, "trained_models", profile_set, family)
     return {
         "module_dir": (root_dir / "7.treatment_predictive_model").resolve(strict=True),
+        "profiles": root_dir / PROFILE_SETS[profile_set]["path"],
         "data_splits_dir": data_splits_dir,
         "split_idx": data_splits_dir / "split_idx.parquet",
         "split_counts": data_splits_dir / "split_counts.parquet",
         "trained_models": trained_models,
-        "model_results": model_results,
+        "shuffled_models": trained_models / "shuffled",
+        "model_results": module_subdir(root_dir, "model_results", profile_set, family),
     }
