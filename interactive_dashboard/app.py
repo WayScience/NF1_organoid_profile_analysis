@@ -15,18 +15,12 @@ from data_io import (
 )
 from memory_trace import sidebar_memory, trace_memory
 from sections import (
-    DIFFERENTIAL_QC_SECTIONS,
     DIFFERENTIAL_SECTIONS,
     EDA_SECTIONS,
     LINEAR_MODELING_SECTIONS,
     OVERVIEW_SECTIONS,
-    VIABILITY_SECTIONS,
 )
-from technical_sections import (
-    PLATE_LAYOUT_SECTIONS,
-    TREATMENT_PREDICTION_SECTIONS,
-    TWO_D_VS_THREE_D_SECTIONS,
-)
+from technical_sections import TREATMENT_PREDICTION_SECTIONS, TWO_D_VS_THREE_D_SECTIONS
 
 pio.templates.default = "plotly_white"
 st.set_page_config(page_title="NF1 organoid profile data viewer", layout="wide")
@@ -48,13 +42,10 @@ BIOLOGICAL_MODULES = {
     "EDA": EDA_SECTIONS,
     "Linear modeling": LINEAR_MODELING_SECTIONS,
     "Treatment vs DMSO": DIFFERENTIAL_SECTIONS,
+    "Treatment prediction": TREATMENT_PREDICTION_SECTIONS,
 }
 TECHNICAL_MODULES = {
-    "Viability prediction": VIABILITY_SECTIONS,
-    "QC checks": DIFFERENTIAL_QC_SECTIONS,
     "2D vs 3D": TWO_D_VS_THREE_D_SECTIONS,
-    "Plate layout QC": PLATE_LAYOUT_SECTIONS,
-    "Treatment prediction": TREATMENT_PREDICTION_SECTIONS,
 }
 
 

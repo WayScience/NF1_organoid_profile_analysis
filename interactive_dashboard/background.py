@@ -212,6 +212,19 @@ SECTION_BACKGROUND = {
         "the model dropped the feature as unhelpful. The "
         "sign shows the direction (a positive coefficient means higher viability)."
     ),
+    # ---- 7.treatment_predictive_model ----
+    "Elastic-net feature importances": (
+        "Every classifier also exists as an elastic net: a logistic regression "
+        "that keeps only the features it needs. Its coefficients show which "
+        "features separate one treatment, target or drug class from DMSO "
+        "cells. Pick a model, then the all-patient version or one patient's "
+        "version. **Read the model's score first**: if it does not beat its "
+        "shuffled-feature versions, its feature weights are noise. A weight "
+        "says that a feature helps to separate treated from DMSO cells, not "
+        "that the drug acts on it directly: correlated features share their "
+        "weight, and wells are in both train and test, so a feature can also "
+        "reflect well effects."
+    ),
     # ---- 4.linear_modeling ----
     "Volcano (effects vs significance)": (
         "One point per model term: `coefficient` (effect size) against a "
@@ -390,6 +403,24 @@ SECTION_BACKGROUND = {
 }
 
 SUBPANEL_BACKGROUND = {
+    "feature_importance_top": (
+        "The model's most important features (largest absolute coefficient). "
+        'A coefficient is the change in the log-odds of "treated" per standard '
+        "deviation of the feature. Hover for the share of CV folds in which the "
+        "coefficient has the same sign: low agreement means other features can "
+        "easily replace it. SAM-Med3D and MorphEm features are embedding "
+        "dimensions: only their compartment and channel can be read."
+    ),
+    "feature_importance_space": (
+        "Where the model's weight sits: the share of its total importance in "
+        "each compartment and channel."
+    ),
+    "feature_importance_patients": (
+        "The all-patient model's top features in each patient's own model. "
+        "0 (white): that patient's model did not select the feature. "
+        "Consistent colours across patients mean the treatment changes the same "
+        "features in every patient."
+    ),
     "corr_pairs": (
         "**Replicate/treatment-level (pairs).** Correlations between aggregate or "
         "consensus profiles (one row per replicate or treatment, summarized "

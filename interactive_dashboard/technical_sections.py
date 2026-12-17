@@ -1178,26 +1178,268 @@ def target_section(filters: Filters) -> None:
     _multiclass_section("multiclass_mlp_target", "predictions", "Target/MOA", "target")
 
 
+# elastic-net feature importances (7.treatment_predictive_model steps 17-18);
+# only the columns the section draws, to keep the cached table small
+_IMPORTANCE_COLUMNS = (
+    "Metadata_feature",
+    "Metadata_compartment",
+    "Metadata_channel",
+    "Metadata_feature_type",
+    "Metadata_model_type",
+    "Metadata_task",
+    "Metadata_model",
+    "Metadata_model_scope",
+    "Metadata_Biology_PatientTumor",
+    "coefficient",
+    "importance",
+    "rank",
+    "fold_agreement",
+    "shuffled_max_importance",
+    "n_selected",
+    "alpha",
+    "l1_ratio",
+    "p_predicted",
+    "p_predicted_no_skill",
+    "p_predicted_shuffled",
+    "average_precision",
+    "average_precision_no_skill",
+    "average_precision_shuffled",
+)
+_IMPORTANCE_TASKS = {
+    "target": "Target / MOA vs DMSO",
+    "treatment": "Treatment + dose vs DMSO",
+    "cytotoxic": "Cytotoxic vs DMSO",
+    "meki": "MEKi vs DMSO",
+}
+# the score each model type is judged by: one-vs-DMSO models by the share of
+# their class's test cells they call that class, binary models by PR AUC
+_IMPORTANCE_SCORES = {
+    "one_vs_dmso": ("p_predicted", "share of its class's test cells called that class"),
+    "binary": ("average_precision", "test PR AUC"),
+}
+
+
+def _importance_files() -> dict[str, str]:
+    """Profile set -> its elastic-net feature importances (step 17), if any."""
+    if not TREATMENT_MODEL_RESULTS.exists():
+        return {}
+    files = TREATMENT_MODEL_RESULTS.glob("*/elastic_net/feature_importances.parquet")
+    return {f.parent.parent.name: str(f) for f in sorted(files)}
+
+
+@st.cache_data(show_spinner="Loading feature importances...", max_entries=1)
+def _load_importances(path: str) -> pd.DataFrame:
+    """Selected features only: a coefficient of 0 means the feature is unused."""
+    df = load_dataset(path, columns=_IMPORTANCE_COLUMNS)
+    return df[df["importance"] > 0].reset_index(drop=True)
+
+
+def _model_name(model: str) -> str:
+    """Treatment models are "<drug>_<dose>"; show "<drug> <dose> uM"."""
+    drug, _, dose = str(model).rpartition("_")
+    if drug and re.fullmatch(r"[0-9.]+", dose):
+        return f"{drug} {float(dose):g} uM"
+    return str(model)
+
+
+def feature_importance_section(filters: Filters) -> None:
+    """The features each elastic net uses to tell treated cells from DMSO cells."""
+    files = _importance_files()
+    if not files:
+        missing_notice("elastic-net feature importances")
+        return
+    c1, c2, c3 = st.columns(3)
+    sets = list(files)
+    profile_set = c1.selectbox(
+        "Profile set",
+        sets,
+        index=sets.index("zedprofiler_sc_3D") if "zedprofiler_sc_3D" in sets else 0,
+        key="fi_profile_set",
+        format_func=humanize_label,
+    )
+    df = _load_importances(files[profile_set])
+    tasks = [t for t in _IMPORTANCE_TASKS if t in set(df["task"])]
+    task = c2.selectbox(
+        "Model", tasks, key="fi_task", format_func=_IMPORTANCE_TASKS.get
+    )
+    df = df[df["task"] == task]
+    models = sorted(df["model"].astype(str).unique())
+    model = c3.selectbox(
+        "Positive class", models, key="fi_model", format_func=_model_name
+    )
+    df = df[df["model"].astype(str) == model]
+    # sidebar filters apply to the per-patient models, never to the pooled one
+    per_patient = apply_global_filters(df[df["model_scope"] == "per_patient"], filters)
+    patients = sorted(per_patient["patient_tumor"].astype(str).unique())
+    scope = st.radio(
+        "Trained on",
+        ["All patients", *patients],
+        horizontal=True,
+        key="fi_scope",
+    )
+    if scope == "All patients":
+        rows = df[df["model_scope"] == "all_patients"]
+    else:
+        rows = per_patient[per_patient["patient_tumor"].astype(str) == scope]
+    if rows.empty:
+        st.info("This model selected no features.")
+        return
+    name = (
+        f"{_model_name(model)} ({scope.lower() if scope == 'All patients' else scope})"
+    )
+
+    # a model that does not beat its shuffled-feature versions has meaningless weights
+    model_row = rows.iloc[0]
+    score_col, score_label = _IMPORTANCE_SCORES[str(model_row["model_type"])]
+    score = model_row[score_col]
+    shuffled = model_row[f"{score_col}_shuffled"]
+    no_skill = model_row[f"{score_col}_no_skill"]
+    st.caption(
+        f"Model {score_label}: **{score:.2f}** (shuffled features: {shuffled:.2f}, "
+        f"no skill: {no_skill:.2f}). {int(model_row['n_selected'])} features selected "
+        f"(alpha = {model_row['alpha']:.3g}, L1 ratio = {model_row['l1_ratio']:.2f})."
+    )
+    if not score > shuffled:
+        st.warning(
+            "This model does not beat its shuffled-feature versions, so its "
+            "feature importances mean nothing.",
+            icon="⚠️",
+        )
+
+    st.markdown("#### Top features")
+    subpanel_background("feature_importance_top")
+    n_top = st.slider("Features shown", 5, 50, 20, key="fi_n_top")
+    top = rows.nsmallest(n_top, "rank").sort_values("rank", ascending=False)
+    colour_by = st.radio(
+        "Colour by",
+        ["compartment", "channel", "feature_type"],
+        horizontal=True,
+        key="fi_colour",
+        format_func=humanize_label,
+    )
+    levels = sorted(top[colour_by].astype(str).unique())
+    fig = px.bar(
+        top,
+        x="coefficient",
+        y="feature",
+        color=colour_by,
+        orientation="h",
+        color_discrete_map=palette_for(colour_by, levels),
+        category_orders={colour_by: levels},
+        hover_data=["channel", "feature_type", "rank", "fold_agreement"],
+        labels={
+            "coefficient": "Coefficient (log-odds of treated per SD)",
+            "feature": "",
+            "fold_agreement": "fold sign agreement",
+        },
+        title=f"Top {len(top)} features: {name}",
+    )
+    noise = float(model_row["shuffled_max_importance"])
+    for x in (-noise, noise):
+        fig.add_vline(x=x, line_dash="dot", line_color="grey")
+    fig.add_vline(x=0, line_color="black", line_width=1)
+    fig.update_layout(template="plotly_white", height=max(420, 22 * len(top) + 160))
+    _show(fig, "fi_top", f"feature_importances_{profile_set}_{task}_{model}")
+    st.caption(
+        "Positive: higher in treated cells than in DMSO cells, given the other "
+        "features. Dotted lines: the largest coefficient a shuffled-feature model "
+        "reaches, i.e. the size that noise reaches."
+    )
+
+    st.markdown("#### Where in the feature space")
+    subpanel_background("feature_importance_space")
+    grid = rows.pivot_table(
+        index="compartment",
+        columns="channel",
+        values="importance",
+        aggfunc="sum",
+        fill_value=0,
+    )
+    grid = grid / grid.to_numpy().sum()
+    fig = matrix_heatmap(
+        grid,
+        title=f"Share of total importance: {name}",
+        colorbar_title="Share",
+        show_values=True,
+    )
+    _show(fig, "fi_space", f"feature_importance_space_{profile_set}_{task}_{model}")
+
+    if scope == "All patients" and not per_patient.empty:
+        st.markdown("#### Same features in each patient's model")
+        subpanel_background("feature_importance_patients")
+        features = rows.nsmallest(n_top, "rank")["feature"].tolist()
+        # a feature a patient's model did not select has a coefficient of 0
+        grid = (
+            per_patient[per_patient["feature"].isin(features)]
+            .pivot_table(index="feature", columns="patient_tumor", values="coefficient")
+            .reindex(index=features)
+            .fillna(0)
+        )
+        fig = matrix_heatmap(
+            grid,
+            title=f"Coefficients of the all-patient top features, per patient: "
+            f"{_model_name(model)}",
+            colorbar_title="Coefficient",
+            colorscale="RdBu_r",
+            zmid=0,
+        )
+        _show(
+            fig,
+            "fi_patients",
+            f"feature_importance_patients_{profile_set}_{task}_{model}",
+        )
+
+    with st.expander("Table"):
+        st.dataframe(
+            rows.sort_values("rank")[
+                [
+                    "rank",
+                    "feature",
+                    "compartment",
+                    "channel",
+                    "feature_type",
+                    "coefficient",
+                    "fold_agreement",
+                ]
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+
+
 def model_tables_section(filters: Filters) -> None:
-    """Every table in model_results, for plots the sections above don't draw."""
+    """Every table in model_results, for plots the sections above don't draw.
+
+    Tables are in ``<profile set>/<model family>/`` (or a comparison folder),
+    so they are listed by their path relative to model_results.
+    """
     files = (
-        sorted(TREATMENT_MODEL_RESULTS.glob("*.parquet"))
+        sorted(TREATMENT_MODEL_RESULTS.rglob("*.parquet"))
         if TREATMENT_MODEL_RESULTS.exists()
         else []
     )
     if not files:
         missing_notice("treatment prediction results")
         return
+    tables = {
+        f.relative_to(TREATMENT_MODEL_RESULTS).with_suffix("").as_posix(): f
+        for f in files
+    }
     name = st.selectbox(
-        "Table", [f.stem for f in files], key="tpm_table", format_func=humanize_label
+        "Table",
+        list(tables),
+        key="tpm_table",
+        format_func=lambda t: " / ".join(humanize_label(p) for p in t.split("/")),
     )
-    df = load_dataset(str(TREATMENT_MODEL_RESULTS / f"{name}.parquet"))
-    explorer(df, f"tpm_{name}", filters, defaults=auto_defaults(df), title=name)
+    df = load_dataset(str(tables[name]))
+    key = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    explorer(df, f"tpm_{key}", filters, defaults=auto_defaults(df), title=name)
 
 
 TREATMENT_PREDICTION_SECTIONS = {
     "Binary control classifier": binary_control_section,
     "Treatment + dose classifier": treatment_dose_section,
     "Target / MOA classifier": target_section,
+    "Elastic-net feature importances": feature_importance_section,
     "All model tables": model_tables_section,
 }
