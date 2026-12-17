@@ -7,8 +7,10 @@
 # pre-rendered images.
 #
 # Requires ggplot2, dplyr, and tidyr to be loaded, and utils/r_plot_themes.r
-# (theme_manuscript, tumor_type_lookup, tumor_type_palette,
-# custom_treatment_order) to be sourced first.
+# (theme_manuscript, tumor_type_palette, custom_treatment_order) and
+# utils/r_plot_funcs.r (tumor_type_lookup_for) to be sourced first. The
+# functions that label a patient axis read the tumor types from the profiles,
+# so the sourcing script must also define root_dir.
 
 split_labels <- c(train = "Train", test = "Test")
 split_palette <- c(Train = "#3B6FA0", Test = "#E08214")
@@ -142,15 +144,18 @@ confusion_high_colour <- "#3F007D"
 confusion_text_flip <- 0.5
 
 patient_label <- function(patient) {
+    #' allow_missing: a pooled series ("pooled", "all_patients") has no tumor
+    #' type, and the callers replace its label with "Pooled" / "All patients".
     patient <- as.character(patient)
-    paste0(patient, " (", unname(tumor_type_lookup[patient]), ")")
+    tumor_types <- tumor_type_lookup_for(patient, root_dir, allow_missing = TRUE)
+    paste0(patient, " (", unname(tumor_types[patient]), ")")
 }
 
 patient_label_levels <- function(patients) {
     #' Patient labels ordered by tumor type (tumor_type_palette order), then
     #' by patient id - the ordering used by every patient axis in the module.
     patients <- unique(as.character(patients))
-    tumor_types <- unname(tumor_type_lookup[patients])
+    tumor_types <- unname(tumor_type_lookup_for(patients, root_dir, allow_missing = TRUE)[patients])
     patient_label(patients[order(match(tumor_types, names(tumor_type_palette)), patients)])
 }
 
@@ -396,7 +401,10 @@ plot_binary_pr_curves <- function(
     plot_df <- pr_curve_df %>%
         mutate(
             is_pooled = series == "pooled",
-            colour_key = if_else(is_pooled, "Pooled", unname(tumor_type_lookup[series])),
+            colour_key = if_else(
+                is_pooled, "Pooled",
+                unname(tumor_type_lookup_for(series, root_dir, allow_missing = TRUE)[series])
+            ),
             task_label = factor(unname(binary_task_labels[Metadata_task]), levels = unname(binary_task_labels))
         )
     pooled_ap_df <- plot_df %>%
@@ -541,7 +549,8 @@ plot_binary_probability_scatter <- function(summary_df, base_size = 16, title = 
         filter(!is.na(cytotoxic), !is.na(meki)) %>%
         mutate(
             Metadata_Biology_TumorType = factor(
-                unname(tumor_type_lookup[Metadata_Biology_PatientTumor]), levels = names(tumor_type_palette)
+                unname(tumor_type_lookup_for(Metadata_Biology_PatientTumor, root_dir)[Metadata_Biology_PatientTumor]),
+                levels = names(tumor_type_palette)
             ),
             dose_label = factor(
                 if_else(Metadata_Experiment_Treatment == "DMSO", "Vehicle",

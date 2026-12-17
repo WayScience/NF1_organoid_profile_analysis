@@ -527,27 +527,45 @@ plot_boxplot_horizontal <- function(
     p
 }
 
-add_tumor_type <- function(data, root_dir, patient_col = "Metadata_Biology_PatientTumor") {
-    #' Add the Metadata_Biology_TumorType column to a table that lacks it (the
-    #' 2D profiles, the aggregated / consensus profiles and tables made from
-    #' them), joined by patient_col. The values are the column of each
-    #' patient's own 3D single-cell profile, because the pooled 3D profiles
-    #' leave out NF0037_T1. Stops when a patient has no profile, no tumor
-    #' type, or more than one.
-    tumor_type_of <- function(patient) {
+# Tumor types read from the profiles are cached for the session, because the
+# patient axis of a figure is labelled once per panel.
+tumor_type_cache <- new.env(parent = emptyenv())
+
+tumor_type_lookup_for <- function(patients, root_dir, allow_missing = FALSE) {
+    #' Named character vector mapping each patient to its
+    #' Metadata_Biology_TumorType, read from that patient's own 3D single-cell
+    #' profile because the pooled 3D profiles leave out NF0037_T1. Stops when a
+    #' patient has no profile, no tumor type, or more than one;
+    #' allow_missing = TRUE instead maps a name with no profile (a pooled
+    #' series such as "pooled" or "all_patients") to NA.
+    patients <- unique(as.character(patients))
+    patients <- patients[!is.na(patients)]
+    for (patient in setdiff(patients, ls(tumor_type_cache))) {
         path <- file.path(
             root_dir, "data", "profiles_3D", patient, "6.feature_selected_profiles", "sc_fs.parquet"
         )
-        if (!file.exists(path)) stop("No 3D single-cell profile with a tumor type for ", patient)
+        if (!file.exists(path)) {
+            if (allow_missing) {
+                assign(patient, NA_character_, envir = tumor_type_cache)
+                next
+            }
+            stop("No 3D single-cell profile with a tumor type for ", patient)
+        }
         tumor_type <- arrow::read_parquet(path, col_select = "Metadata_Biology_TumorType")[[1]]
         tumor_type <- unique(as.character(tumor_type[!is.na(tumor_type)]))
         if (length(tumor_type) != 1) stop(patient, " has ", length(tumor_type), " tumor types in its 3D profile")
-        tumor_type
+        assign(patient, tumor_type, envir = tumor_type_cache)
     }
+    vapply(patients, get, character(1), envir = tumor_type_cache)
+}
+
+add_tumor_type <- function(data, root_dir, patient_col = "Metadata_Biology_PatientTumor") {
+    #' Add the Metadata_Biology_TumorType column to a table that lacks it (the
+    #' 2D profiles, the aggregated / consensus profiles and tables made from
+    #' them), joined by patient_col.
     patient_ids <- as.character(data[[patient_col]])
-    patients <- unique(patient_ids[!is.na(patient_ids)])
-    tumor_types <- vapply(patients, tumor_type_of, character(1), USE.NAMES = FALSE)
-    data$Metadata_Biology_TumorType <- tumor_types[match(patient_ids, patients)]
+    tumor_types <- tumor_type_lookup_for(patient_ids, root_dir)
+    data$Metadata_Biology_TumorType <- unname(tumor_types[patient_ids])
     data
 }
 

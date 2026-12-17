@@ -69,11 +69,11 @@ done
 # sammed_nucleocentric_3D reuses the morphem_nucleocentric_3D split, so each
 # must run after the set it reuses. The three cellprofiler_sc_2D* sets are the
 # max-projection, middle-slice and middle-n-slice 2D projections.
-default_profile_sets="zedprofiler_sc_3D
-    zedprofiler_sc_3D_z_lt25 zedprofiler_sc_3D_z_ge25
-    zedprofiler_sc_3D_norm sammed_sc_3D morphem_nucleocentric_3D
-    sammed_nucleocentric_3D cellprofiler_sc_2D cellprofiler_sc_2D_middle_slice
-    cellprofiler_sc_2D_middle_n_slice"
+default_profile_sets="zedprofiler_sc_3D"
+    # zedprofiler_sc_3D_z_lt25 zedprofiler_sc_3D_z_ge25
+    # zedprofiler_sc_3D_norm sammed_sc_3D morphem_nucleocentric_3D
+    # sammed_nucleocentric_3D cellprofiler_sc_2D cellprofiler_sc_2D_middle_slice
+    # cellprofiler_sc_2D_middle_n_slice"
 # the loop splits the list on whitespace in both bash and zsh
 profile_sets=()
 for profile_set in $(printf "%s" "${TREATMENT_MODEL_PROFILE_SETS:-$default_profile_sets}"); do

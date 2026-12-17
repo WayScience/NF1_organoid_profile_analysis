@@ -62,7 +62,9 @@ models_df <- importances_df %>%
         Metadata_Experiment_Target
     ) %>%
     mutate(
-        tumor_type = unname(tumor_type_lookup[Metadata_Biology_PatientTumor]),
+        tumor_type = unname(
+            tumor_type_lookup_for(Metadata_Biology_PatientTumor, root_dir)[Metadata_Biology_PatientTumor]
+        ),
         # the shared palette breaks the longest target name over two lines
         target = factor(
             gsub("histamine H1 receptor", "histamine H1\nreceptor", Metadata_Experiment_Target),
