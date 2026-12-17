@@ -92,8 +92,8 @@ panel_patient_targets <- plot_patient_model_heatmap(
     title = "Target models, one set per patient",
     coverage_df = read_parquet(coverage_path), min_patients = min_patients_per_target
 ) + labs(subtitle = paste0(
-    "Share of a target's cells predicted as that target. ",
-    "Targets with cells in fewer than ", min_patients_per_target, " patients not shown\n",
+    "Share of a target's cells predicted as that target\n",
+    "Targets with cells in fewer than ", min_patients_per_target, " patients are not shown\n",
     model_no_skill_notes[["p_predicted"]], "\n",
     coverage_gap_note
 ))

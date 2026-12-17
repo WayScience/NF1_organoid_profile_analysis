@@ -14,7 +14,7 @@ from data_io import (
     global_filter_options,
 )
 from memory_trace import sidebar_memory, trace_memory
-from sections import (  # noqa: F401 -- VIABILITY_SECTIONS kept for the commented-out tab below
+from sections import (
     DIFFERENTIAL_QC_SECTIONS,
     DIFFERENTIAL_SECTIONS,
     EDA_SECTIONS,
@@ -50,10 +50,7 @@ BIOLOGICAL_MODULES = {
     "Treatment vs DMSO": DIFFERENTIAL_SECTIONS,
 }
 TECHNICAL_MODULES = {
-    # "Viability prediction" is hidden for now (its results need another
-    # pass); the module import and its sections.py code are kept intact -- restore
-    # this tab by uncommenting the line below.
-    # "Viability prediction": VIABILITY_SECTIONS,
+    "Viability prediction": VIABILITY_SECTIONS,
     "QC checks": DIFFERENTIAL_QC_SECTIONS,
     "2D vs 3D": TWO_D_VS_THREE_D_SECTIONS,
     "Plate layout QC": PLATE_LAYOUT_SECTIONS,
