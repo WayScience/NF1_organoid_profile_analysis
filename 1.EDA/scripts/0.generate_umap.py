@@ -129,17 +129,9 @@ for projection_key in pooled_profile_paths:
         metadata_columns = infer_cp_features(profile_df, metadata=True)
         feature_columns = infer_cp_features(profile_df, compartments=compartments)
 
-<<<<<<< HEAD
-        # Remove features that are NaN in every row (matches 2.generate_pca);
-        # otherwise the row filter below would drop the whole profile
-        feature_columns = [c for c in feature_columns if not profile_df[c].isna().all()]
-
-        # Remove rows with NaN values in the feature columns
-=======
         # Drop features with no value at all (they would remove every row below), then
         # remove rows with NaN values in the remaining feature columns
         feature_columns = [c for c in feature_columns if profile_df[c].notna().any()]
->>>>>>> upstream/main
         profile_df = profile_df.dropna(subset=feature_columns, axis=0, how="any")
         metadata_df = profile_df[metadata_columns]
         features_df = profile_df[feature_columns]
@@ -200,11 +192,7 @@ for patient in patients:
             "sc_agg": {
                 "input": pathlib.Path(
                     f"{root_dir}/data/profiles_3D/{patient}/7.aggregated_profiles/sc_agg_from_fs.parquet"
-<<<<<<< HEAD
                 ).resolve(strict=True),
-=======
-                ),
->>>>>>> upstream/main
             },
         },
     }

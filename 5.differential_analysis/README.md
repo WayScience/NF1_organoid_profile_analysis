@@ -19,7 +19,7 @@ Python steps run in the `uv` environment and R (ggplot2) steps run in the `uvr` 
 | Step | Language | What it does | Main outputs |
 |------|----------|--------------|--------------|
 | `0.calculate_log2_fold_change` | Python | Per-patient consensus morphology difference and viability log2FC vs. DMSO | `results/organoid_fc.parquet`, `results/single_cell_fc.parquet` |
-| `0b.calculate_well_fold_changes` | Python | Same comparison at well-level grain (one row per patient x treatment x dose x well), so a single MEK drug x dose has real within-patient replicates | `results/organoid_well_fc.parquet`, `results/single_cell_well_fc.parquet` |
+| `0b.calculate_well_fold_change` | Python | Same comparison at well-level grain (one row per patient x treatment x dose x well), so a single MEK drug x dose has real within-patient replicates | `results/organoid_well_fc.parquet`, `results/single_cell_well_fc.parquet` |
 | `1.plot_log2_fold_change` | R | Viability and morphology heatmaps, and morphology-vs-viability comparisons, from step 0 | figures from step 0's data |
 | `2.calculate_viability_by_tumor_type` | Python | Descriptive summary (mean, SD, median, n) of per-patient viability per tumor type x treatment | `results/viability_by_tumor_type/` |
 | `3.plot_viability_by_tumor_type` | R | Per-patient viability heatmap, grouped by tumor type | figures from step 2's data |
@@ -29,12 +29,13 @@ Python steps run in the `uv` environment and R (ggplot2) steps run in the `uvr` 
 | `7.plot_well_dmso_correlation` | R | Plate maps and per-treatment correlation plots for step 6 | figures from step 6's data |
 | `8.calculate_mek_signatures` | Python | MEKi vs. DMSO/Staurosporine/Digoxin contrasts and significance at four levels (within patient, across patients, within tumor type, across tumor types) | `results/mek_signatures/` |
 | `9.plot_mek_signatures` | R | Significant feature counts, feature categories, and recurrence plots for step 8 | figures from step 8's data |
+| `10.viability_vs_morphology` | R | Per patient, cosine similarity of every sample's morphology to DMSO, plotted against viability log2FC | `figures/morphology_vs_viability_cosine_similarity.pdf` |
 
 ## Running
 
 ```bash
 source uv_setup.sh                                   # once: uv + uvr environments and Jupyter kernels
-bash 5.differential_analysis/run_all_differential_analyses.sh
+bash 5.differential_analysis/run_all_differential_analyses.sh   # or: just differential-analysis
 ```
 
 `run_all_differential_analyses.sh` regenerates `scripts/` from `notebooks/` with `uv run jupyter nbconvert`, then runs every step in order.

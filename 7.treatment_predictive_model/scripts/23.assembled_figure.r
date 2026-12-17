@@ -49,6 +49,8 @@ binary_pr_curve_path <- file.path(results_dir, "binary_pr_curve_points.parquet")
 binary_patient_treatment_path <- file.path(results_dir, "binary_per_patient_treatment_summary.parquet")
 confusion_path <- file.path(results_dir, "one_vs_dmso_target_confusion.parquet")
 performance_path <- file.path(results_dir, "one_vs_dmso_performance.parquet")
+# which per-patient models were trained, and why the others were not (step 10)
+coverage_path <- file.path(results_dir, "one_vs_dmso_per_patient_coverage.parquet")
 # single-cell crops only exist for Figure 5 itself (they need its cell
 # coordinates and model predictions)
 moa_crops_path <- file.path(results_dir, "one_vs_dmso_target_crops.parquet")
@@ -83,10 +85,18 @@ panel_target_confusion <- plot_target_confusion(
     "Rows add up to 1. Black outline: correct predictions"
 ))
 
+# targets that fewer than this many patients have cells of are left out
+min_patients_per_target <- 3
 panel_patient_targets <- plot_patient_model_heatmap(
     read_parquet(performance_path), "target", "per_patient", "p_predicted", base_size = base_size,
-    title = "Target models, one set per patient"
-) + labs(subtitle = paste0("Share of a target's cells predicted as that target\n", model_no_skill_notes[["p_predicted"]]))
+    title = "Target models, one set per patient",
+    coverage_df = read_parquet(coverage_path), min_patients = min_patients_per_target
+) + labs(subtitle = paste0(
+    "Share of a target's cells predicted as that target. ",
+    "Targets with cells in fewer than ", min_patients_per_target, " patients not shown\n",
+    model_no_skill_notes[["p_predicted"]], "\n",
+    coverage_gap_note
+))
 
 width <- 32
 height <- if (is.null(panel_crops)) 28 else 45

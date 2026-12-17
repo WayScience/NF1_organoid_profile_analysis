@@ -42,6 +42,7 @@ from treatment_model_utils import (
     load_split_cells,
     model_performance,
     model_scores,
+    per_patient_model_coverage,
     profile_set_paths,
     treatment_dose,
 )
@@ -71,6 +72,8 @@ predictions_path = model_results_dir / "one_vs_dmso_predictions.parquet"
 cross_test_path = model_results_dir / "one_vs_dmso_cross_test.parquet"
 performance_path = model_results_dir / "one_vs_dmso_performance.parquet"
 confusion_path = model_results_dir / "one_vs_dmso_target_confusion.parquet"
+# which per-patient models were trained, and why the others were not
+coverage_path = model_results_dir / "one_vs_dmso_per_patient_coverage.parquet"
 
 PATIENT_COL = "Metadata_Biology_PatientTumor"
 TREATMENT_COL = "Metadata_Experiment_Treatment"
@@ -119,6 +122,26 @@ else:
 predictions_df.groupby(["Metadata_task", "Metadata_model_scope"])["Metadata_model"].agg(
     ["nunique", "size"]
 )
+
+
+# ## Which per-patient models exist
+# A patient has no model of a class when it was not given those drugs, or when it has too few train or test cells of the class or of DMSO. Drawn as labelled gaps in `23.assembled_figure.ipynb`.
+
+# In[ ]:
+
+
+if is_cached([coverage_path], inputs=cache_inputs):
+    coverage_df = pd.read_parquet(coverage_path)
+else:
+    # only the class columns are needed, so no features are loaded
+    _, split_cells, _ = load_split_cells(
+        pathlib.Path(root_dir), PROFILE_SET, feature_splits=()
+    )
+    coverage_df = per_patient_model_coverage(
+        split_cells["train"], split_cells["test"]
+    ).assign(Metadata_profile_set=PROFILE_SET)
+    coverage_df.to_parquet(coverage_path, index=False)
+coverage_df.groupby(["Metadata_task", "Metadata_coverage"]).size()
 
 
 # ## Scores of each model on each treatment

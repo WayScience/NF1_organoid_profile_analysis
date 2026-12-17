@@ -719,18 +719,52 @@ plot_target_confusion <- function(
     )
 }
 
+# per-patient model gaps (one_vs_dmso_per_patient_coverage.parquet), as tile text
+coverage_gap_labels <- c(no_cells = "n/a", too_few_cells = "<n")
+coverage_gap_note <- paste0(
+    "n/a: the patient has no cells of the target (not given, or none left)\n",
+    "<n: too few cells to train or test a model"
+)
+
 plot_patient_model_heatmap <- function(
     performance_df, task, scope, metric = "p_predicted",
-    base_size = 16, label_size = base_size / 4.5, title = NULL
+    base_size = 16, label_size = base_size / 4.5, title = NULL,
+    coverage_df = NULL, min_patients = 3
 ) {
     #' Each model's test score (a name of model_score_labels) on its own
-    #' class, per patient. Grey: the patient has too few cells of that class.
-    #' Parentheses: at or below the no-skill level.
+    #' class, per patient. Grey: no score. Parentheses: at or below the
+    #' no-skill level. coverage_df (optional, per-patient scope only): rows of
+    #' one_vs_dmso_per_patient_coverage.parquet. With it, models whose class
+    #' fewer than min_patients patients have cells of are dropped, and every
+    #' grey tile is labelled with its reason (coverage_gap_labels).
     plot_df <- performance_df %>%
         filter(
             Metadata_task == task, Metadata_model_scope == scope,
             Metadata_Biology_PatientTumor != "pooled"
         ) %>%
+        mutate(Metadata_model = as.character(Metadata_model))
+    use_coverage <- !is.null(coverage_df) && scope == "per_patient"
+    if (use_coverage) {
+        coverage_df <- coverage_df %>%
+            filter(Metadata_task == task, Metadata_model_scope == scope) %>%
+            mutate(Metadata_model = as.character(Metadata_model))
+        kept_models <- coverage_df %>%
+            filter(Metadata_coverage != "no_cells") %>%
+            count(Metadata_model) %>%
+            filter(n >= min_patients) %>%
+            pull(Metadata_model)
+        # every patient x model of the kept models, scored or not
+        plot_df <- plot_df %>%
+            filter(Metadata_model %in% kept_models) %>%
+            select(-any_of("Metadata_coverage")) %>%
+            full_join(
+                coverage_df %>%
+                    filter(Metadata_model %in% kept_models) %>%
+                    select(Metadata_model, Metadata_Biology_PatientTumor, Metadata_coverage),
+                by = c("Metadata_model", "Metadata_Biology_PatientTumor")
+            )
+    }
+    plot_df <- plot_df %>%
         mutate(
             value = .data[[metric]],
             no_skill = .data[[paste0(metric, "_no_skill")]],
@@ -743,11 +777,20 @@ plot_patient_model_heatmap <- function(
             )
         ) %>%
         tidyr::complete(model_label, patient_label)
+    plot_df$tile_label <- score_tile_label(plot_df$value, plot_df$no_skill)
+    if (use_coverage) {
+        # trained but unscored (too few test cells) counts as too few cells
+        gap <- dplyr::coalesce(plot_df$Metadata_coverage, "too_few_cells")
+        gap[gap == "trained"] <- "too_few_cells"
+        plot_df$tile_label <- if_else(
+            is.na(plot_df$value), unname(coverage_gap_labels[gap]), plot_df$tile_label
+        )
+    }
     (
         ggplot(plot_df, aes(x = model_label, y = patient_label, fill = value))
         + geom_tile(colour = "white", linewidth = 0.4)
         + geom_text(
-            aes(label = score_tile_label(value, no_skill), colour = score_text_colour(value)),
+            aes(label = tile_label, colour = score_text_colour(value)),
             size = label_size
         )
         + scale_fill_score(

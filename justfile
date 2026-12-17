@@ -7,7 +7,7 @@ default:
 setup:
     bash uv_setup.sh
 
-# Remove generated results/ and figures/ dirs. Dry run (list only) unless delete=true.
+# Remove generated results/, figures/ and logs/ dirs and *.log files. Dry run (list only) unless delete=true.
 clean delete="false":
     bash 0.download_data/zero_out_repo.sh {{delete}}
 
@@ -58,13 +58,21 @@ all:
     set -euo pipefail
     mkdir -p logs
     logfile="logs/all_$(date +%Y%m%d_%H%M%S).log"
-    just setup download-data eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures 2>&1 | tee "$logfile"
+    just setup download-data eda linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures twod-vs-threed viability 2>&1 | tee "$logfile"
 
 # Run every module end to end, in pipeline order.
 all-clean:
     #!/usr/bin/env bash
     set -euo pipefail
+    # clean first: it deletes logs/, so it must run before the log file is opened
+    just clean true
     mkdir -p logs
     logfile="logs/all_clean_$(date +%Y%m%d_%H%M%S).log"
-    { just setup; just clean true; just download-data false eda twod-vs-threed viability linear-modeling differential-analysis platemap-analysis treatment-prediction drugs-figure clinical-trial-figures; } 2>&1 | tee "$logfile"
+    { just setup; just download-data false eda linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures twod-vs-threed viability; } 2>&1 | tee "$logfile"
 
+all-background:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p logs
+    logfile="logs/all_background_$(date +%Y%m%d_%H%M%S).log"
+    nohup just setup download-data eda linear-modeling differential-analysis platemap-analysis treatment-prediction assembled_figures twod-vs-threed viability > "$logfile" 2>&1 &

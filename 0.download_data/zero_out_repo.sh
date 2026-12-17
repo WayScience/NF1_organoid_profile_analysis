@@ -40,3 +40,13 @@ else
     find "$git_root" "${exclude_args[@]}" \
         -type d \( "${name_args[@]}" \) "${top_level_keep_args[@]}" -prune -print
 fi
+
+# Remove all logs: any directory named "logs" (top-level included) and any
+# stray *.log file outside those directories.
+log_args=( \( -type d -name logs -prune \) -o \( -type f -name "*.log" \) )
+
+if [ "$DEL_ALL_RESULTS_AND_FIGURES" = "true" ]; then
+    find "$git_root" "${exclude_args[@]}" \( "${log_args[@]}" \) -exec rm -rf {} +
+else
+    find "$git_root" "${exclude_args[@]}" \( "${log_args[@]}" \) -print
+fi

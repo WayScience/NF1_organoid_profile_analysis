@@ -141,8 +141,10 @@ normalized_profiles <- c(
 
 profile_specs_3d <- list(
     list(file_prefix = "3D_1.feature_selected_profiles", suffix = "fs_profiles", label = "Feature Selected", facet = TRUE),
-    list(file_prefix = "3D_2.aggregated_profiles", suffix = "sc_agg_profiles", label = "Aggregated", facet = FALSE),
-    list(file_prefix = "3D_3.consensus_profiles", suffix = "sc_consensus_profiles", label = "Consensus", facet = FALSE)
+    list(file_prefix = "3D_2.aggregated_profiles", suffix = "agg_from_fs", label = "Aggregated (from FS)", facet = FALSE),
+    list(file_prefix = "3D_2.aggregated_profiles", suffix = "agg_from_norm", label = "Aggregated (from norm)", facet = FALSE),
+    list(file_prefix = "3D_3.consensus_profiles", suffix = "consensus_from_fs", label = "Consensus (from FS)", facet = FALSE),
+    list(file_prefix = "3D_3.consensus_profiles", suffix = "consensus_from_norm", label = "Consensus (from norm)", facet = FALSE)
 )
 
 pca_plots_3D <- list()

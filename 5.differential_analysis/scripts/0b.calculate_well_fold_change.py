@@ -140,8 +140,18 @@ for compartment, compartment_info in compartment_dict.items():
         f"{normalized_df.shape[0]} object rows"
     )
 
+    # A patient can be listed in patient_IDs.txt but have no profiles for this
+    # compartment (e.g. NF0037_T1 in the 3D data); report and skip it.
+    profiled_patients = set(normalized_df["Metadata_Biology_PatientTumor"])
+    missing_patients = [p for p in patient_ids if p not in profiled_patients]
+    if missing_patients:
+        print(f"{compartment}: no profiles for {', '.join(missing_patients)}; skipped")
+    compartment_patients = [p for p in patient_ids if p in profiled_patients]
+
     well_list = []
-    for patient in progress_bar(patient_ids, desc=f"Calculating {compartment}"):
+    for patient in progress_bar(
+        compartment_patients, desc=f"Calculating {compartment}"
+    ):
         patient_df = normalized_df.loc[
             normalized_df["Metadata_Biology_PatientTumor"] == patient
         ]

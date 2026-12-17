@@ -123,9 +123,27 @@ def harmonize_metadata(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def drop_empty_profiles(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop rows that cannot be scored.
+
+    Some upstream aggregated profiles carry a row with no patient/treatment
+    metadata (SAM-Med3D) or a well whose features are all NaN (nucleocentric,
+    e.g. NF0055_T1 F3). Neither row can be grouped or compared, and the
+    metadata-null row makes copairs refuse the whole profile.
+    """
+    feature_cols = [c for c in df.columns if not c.startswith("Metadata_")]
+    keep = df[["Metadata_patient", "Metadata_Experiment_Treatment"]].notna().all(
+        axis=1
+    ) & df[feature_cols].notna().any(axis=1)
+    n_dropped = int((~keep).sum())
+    if n_dropped:
+        print(f"Dropped {n_dropped} empty profile row(s)")
+    return df.loc[keep].reset_index(drop=True)
+
+
 def load_and_harmonize(path: pathlib.Path) -> pd.DataFrame:
-    """Load a profile parquet and harmonize its metadata columns."""
-    return harmonize_metadata(load_profile(path))
+    """Load a profile parquet, harmonize its metadata, and drop empty rows."""
+    return drop_empty_profiles(harmonize_metadata(load_profile(path)))
 
 
 # ## Define the functions
@@ -183,7 +201,11 @@ def calculate_intra_patient_distance_metrics(
             drug_features = drug_features[valid_cols].fillna(0)
             dmso_features = dmso_features[valid_cols].fillna(0)
 
-            if drug_features.shape[0] == 0 or dmso_features.shape[0] == 0:
+            if (
+                drug_features.shape[0] == 0
+                or dmso_features.shape[0] == 0
+                or len(valid_cols) == 0
+            ):
                 continue
 
             cosine_dist = sklearn.metrics.pairwise.cosine_distances(
@@ -252,7 +274,11 @@ def calculate_inter_patient_distance_metrics(
         drug_features = drug_features[valid_cols].fillna(0)
         dmso_features = dmso_features[valid_cols].fillna(0)
 
-        if drug_features.shape[0] == 0 or dmso_features.shape[0] == 0:
+        if (
+            drug_features.shape[0] == 0
+            or dmso_features.shape[0] == 0
+            or len(valid_cols) == 0
+        ):
             continue
 
         cosine_dist = sklearn.metrics.pairwise.cosine_distances(

@@ -19,7 +19,8 @@
 # on the normalized scale, not log2 fold changes. The `log2fc` file and column names are
 # kept so that `1.plot_log2_fold_change` still reads them.
 #
-# The consensus profiles have no plate or tumor type, so those come from
+# The consensus profiles have no plate, so it comes from `0.normalized_profiles`. The
+# tumor type is taken from the consensus profiles when present, and otherwise from
 # `0.normalized_profiles`. Each patient is imaged on exactly one plate, so the DMSO
 # reference always comes from the same plate as the treatment; this is checked below.
 #
@@ -46,6 +47,9 @@ progress_bar = tqdm_notebook if in_notebook else tqdm
 
 
 profiles_root = pathlib.Path(root_dir, "data/profiles_3D/all_patients")
+# consensus (median per patient x treatment) of the normalized, feature-selected profiles
+consensus_dir = pathlib.Path(profiles_root, "3.consensus_profiles")
+normalized_dir = pathlib.Path(profiles_root, "0.normalized_profiles")
 patient_ids_path = pathlib.Path(root_dir, "data/patient_IDs.txt")
 viability_path = pathlib.Path(root_dir, "data/viabilities/combined_platemaps.parquet")
 results_dir = pathlib.Path(root_dir, "5.differential_analysis/results")
@@ -58,7 +62,7 @@ compartment_dict = {
             "3.consensus_profiles/organoid_norm_consensus_from_norm.parquet",
         ),
         "normalized_profile_path": pathlib.Path(
-            profiles_root, "0.normalized_profiles/organoid_norm_norm_profile.parquet"
+            normalized_dir, "organoid_norm_norm_profile.parquet"
         ),
         "output_profile_path": pathlib.Path(results_dir, "organoid_log2fc.parquet"),
     },
@@ -67,7 +71,7 @@ compartment_dict = {
             profiles_root, "3.consensus_profiles/sc_norm_consensus_from_norm.parquet"
         ),
         "normalized_profile_path": pathlib.Path(
-            profiles_root, "0.normalized_profiles/sc_norm_norm_profile.parquet"
+            normalized_dir, "sc_norm_norm_profile.parquet"
         ),
         "output_profile_path": pathlib.Path(results_dir, "single_cell_log2fc.parquet"),
     },
@@ -142,17 +146,29 @@ for compartment, compartment_info in compartment_dict.items():
         f"{consensus_df.shape[0]} patient x treatment rows"
     )
 
+    # A patient can be listed in patient_IDs.txt but have no profiles for this
+    # compartment (e.g. NF0037_T1 in the 3D data); report and skip it.
+    profiled_patients = set(consensus_df["Metadata_Biology_PatientTumor"])
+    missing_patients = [p for p in patient_ids if p not in profiled_patients]
+    if missing_patients:
+        print(f"{compartment}: no profiles for {', '.join(missing_patients)}; skipped")
+    compartment_patients = [p for p in patient_ids if p in profiled_patients]
+
     delta_list = []
-    for patient in progress_bar(patient_ids, desc=f"Calculating {compartment}"):
+    for patient in progress_bar(
+        compartment_patients, desc=f"Calculating {compartment}"
+    ):
         patient_df = consensus_df.loc[
             consensus_df["Metadata_Biology_PatientTumor"] == patient
         ]
         patient_delta_df = calculate_difference(patient_df, feature_cols)
-        patient_delta_df.insert(
-            0,
-            "Metadata_Biology_TumorType",
-            plate_df.loc[patient, "Metadata_Biology_TumorType"],
+        # Newer consensus profiles carry the tumor type; older ones do not.
+        tumor_type = (
+            patient_delta_df.pop("Metadata_Biology_TumorType")
+            if "Metadata_Biology_TumorType" in patient_delta_df.columns
+            else plate_df.loc[patient, "Metadata_Biology_TumorType"]
         )
+        patient_delta_df.insert(0, "Metadata_Biology_TumorType", tumor_type)
         patient_delta_df.insert(
             0,
             "Metadata_Experiment_PlateID",

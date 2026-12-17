@@ -589,6 +589,17 @@ def object_positions(cfg: dict) -> pd.DataFrame:
     return out.drop_duplicates(keys, keep=False)
 
 
+def position_files(cfg: dict) -> List[pathlib.Path]:
+    # Files `object_positions(cfg)` reads (keep in sync), so the object-level
+    # cache is invalidated when they change
+    if cfg["position_source"] == "2d_annotated":
+        pattern = f"*/4.annotated/{cfg['annotated_prefix']}_organoid.parquet"
+        return sorted(_2d_profiles_dir.glob(pattern))
+    if cfg["position_source"] == "3d_zedprofiler":
+        return [ZEDPROFILER_POSITIONS_PATH]
+    return []
+
+
 def mutual_nearest_pairs(
     pos_a: pd.DataFrame, pos_b: pd.DataFrame, max_distance: float
 ) -> pd.DataFrame:
@@ -1299,6 +1310,13 @@ def run_feature_analysis(comp: dict, keys: List[str], inputs) -> None:
 def run_profile_analysis(comp: dict, level: str, keys: List[str], inputs) -> None:
     # Analysis 1 at one pairing level, for every missing-data mode
     output = comp["profile_outputs"][level]
+    if level == "object":
+        # object pairing also reads the position files
+        inputs = list(inputs) + [
+            path
+            for cfg in (comp["cfg_2d"], comp["cfg_3d"])
+            for path in position_files(cfg)
+        ]
     if is_done(PROFILE_CACHE_STEP, [output], inputs, profile_code):
         return
     if level == "object":

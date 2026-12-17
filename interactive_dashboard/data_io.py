@@ -172,7 +172,7 @@ def canonicalize_columns(columns: list[str]) -> dict[str, str]:
 
 
 @st.cache_data(show_spinner=False)
-def _patient_tumor_types() -> pd.Series:
+def patient_tumor_types() -> pd.Series:
     """Tumor type by patient, from the ``Metadata_Biology_TumorType`` column of the
     per-patient 3D UMAP table (the one shipped table that has every patient)."""
     columns = ["Metadata_Biology_PatientTumor", "Metadata_Biology_TumorType"]
@@ -184,7 +184,7 @@ def _patient_tumor_types() -> pd.Series:
 
 def add_tumor_type(df: pd.DataFrame, patient_col: str) -> pd.DataFrame:
     """Join ``tumor_type`` by patient, for tables without a tumor type column."""
-    df["tumor_type"] = df[patient_col].astype(str).map(_patient_tumor_types())
+    df["tumor_type"] = df[patient_col].astype(str).map(patient_tumor_types())
     return df
 
 

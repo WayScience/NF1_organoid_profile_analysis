@@ -19,9 +19,10 @@ from data_io import (
     load_dataset,
     load_explained_variance,
     parquet_columns,
+    patient_tumor_types,
     pc_label,
 )
-from palettes import TUMOR_TYPE_LOOKUP, humanize_label, order_for, palette_for
+from palettes import humanize_label, order_for, palette_for
 from plots import (
     apply_global_filters,
     auto_defaults,
@@ -879,7 +880,8 @@ def _training_curve(df: pd.DataFrame, title: str, facet: str | None, key: str):
 
 
 def _patient_label(patient: pd.Series) -> pd.Series:
-    return patient.astype(str) + " (" + patient.map(TUMOR_TYPE_LOOKUP).fillna("?") + ")"
+    tumor_type = patient.astype(str).map(patient_tumor_types()).fillna("?")
+    return patient.astype(str) + " (" + tumor_type + ")"
 
 
 def binary_control_section(filters: Filters) -> None:
