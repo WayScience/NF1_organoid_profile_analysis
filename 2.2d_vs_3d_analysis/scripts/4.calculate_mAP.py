@@ -45,41 +45,45 @@ dir_3d_agg = pathlib.Path(
     f"{root_dir}/data/profiles_3D/all_patients/2.aggregated_profiles"
 ).resolve(strict=True)
 
-# (label, slug, path) for every profile type in the 2D + 3D combinatorics
-profile_types = [
-    ("2D Organoid", "2D_organoid", path_2d_organoid),
-    ("2D Single-cell", "2D_sc", path_2d_sc),
-    (
-        "3D Organoid - Handcrafted",
-        "3D_organoid_handcrafted",
-        dir_3d_agg / "organoid_norm_agg_from_norm.parquet",
-    ),
-    (
-        "3D Organoid - DL (SAM-Med3D)",
-        "3D_organoid_sammed",
-        dir_3d_agg / "sammed_organoid_norm_agg_from_norm.parquet",
-    ),
-    (
-        "3D Single-cell - Handcrafted",
-        "3D_sc_handcrafted",
-        dir_3d_agg / "sc_norm_agg_from_norm.parquet",
-    ),
-    (
-        "3D Single-cell - DL (SAM-Med3D)",
-        "3D_sc_sammed",
-        dir_3d_agg / "sammed_sc_norm_agg_from_norm.parquet",
-    ),
+# Each 3D aggregated profile is derived two ways -- aggregated from the
+# feature-selected single cells (``from_fs``) and from the normalized single
+# cells (``from_norm``) -- so both variants are scored for every profile type.
+MODES = ["from_fs", "from_norm"]
+MODE_LABELS = {"from_fs": "from FS", "from_norm": "from norm"}
+
+# (label, slug, filename stem) base specs for every 3D profile type; the
+# ``_from_fs`` / ``_from_norm`` suffix is appended per mode below.
+base_3d_profile_types = [
+    ("3D Organoid - Handcrafted", "3D_organoid_handcrafted", "organoid_norm_agg"),
+    ("3D Organoid - DL (SAM-Med3D)", "3D_organoid_sammed", "sammed_organoid_norm_agg"),
+    ("3D Single-cell - Handcrafted", "3D_sc_handcrafted", "sc_norm_agg"),
+    ("3D Single-cell - DL (SAM-Med3D)", "3D_sc_sammed", "sammed_sc_norm_agg"),
     (
         "3D Single-cell - Nucleocentric DL (SAM-Med3D)",
         "3D_sc_sammed_nucleocentric",
-        dir_3d_agg / "sammed_nucleocentric_norm_agg_from_norm.parquet",
+        "sammed_nucleocentric_norm_agg",
     ),
     (
         "3D Single-cell - Nucleocentric DL (MorphEM)",
         "3D_sc_nucleocentric_morphem",
-        dir_3d_agg / "nucleocentric_morphem_norm_agg_from_norm.parquet",
+        "nucleocentric_morphem_norm_agg",
     ),
 ]
+
+# (label, slug, path) for every profile type in the 2D + 3D combinatorics
+profile_types = [
+    ("2D Organoid", "2D_organoid", path_2d_organoid),
+    ("2D Single-cell", "2D_sc", path_2d_sc),
+]
+for _label, _slug, _stem in base_3d_profile_types:
+    for _mode in MODES:
+        profile_types.append(
+            (
+                f"{_label} ({MODE_LABELS[_mode]})",
+                f"{_slug}_{_mode}",
+                dir_3d_agg / f"{_stem}_{_mode}.parquet",
+            )
+        )
 
 results_dir = pathlib.Path(f"{root_dir}/2.2d_vs_3d_analysis/results/mAP").resolve()
 results_dir.mkdir(parents=True, exist_ok=True)
@@ -121,9 +125,27 @@ def harmonize_metadata(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def drop_empty_profiles(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop rows that cannot be scored.
+
+    Some upstream aggregated profiles carry a row with no patient/treatment
+    metadata (SAM-Med3D) or a well whose features are all NaN (nucleocentric,
+    e.g. NF0055_T1 F3). Neither row can be grouped or compared, and the
+    metadata-null row makes copairs refuse the whole profile.
+    """
+    feature_cols = [c for c in df.columns if not c.startswith("Metadata_")]
+    keep = df[["Metadata_patient", "Metadata_Experiment_Treatment"]].notna().all(
+        axis=1
+    ) & df[feature_cols].notna().any(axis=1)
+    n_dropped = int((~keep).sum())
+    if n_dropped:
+        print(f"Dropped {n_dropped} empty profile row(s)")
+    return df.loc[keep].reset_index(drop=True)
+
+
 def load_and_harmonize(path: pathlib.Path) -> pd.DataFrame:
-    """Load a profile parquet and harmonize its metadata columns."""
-    return harmonize_metadata(load_profile(path))
+    """Load a profile parquet, harmonize its metadata, and drop empty rows."""
+    return drop_empty_profiles(harmonize_metadata(load_profile(path)))
 
 
 # In[ ]:

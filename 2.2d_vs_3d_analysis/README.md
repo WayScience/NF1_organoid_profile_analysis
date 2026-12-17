@@ -21,6 +21,7 @@ Notebooks are numbered in the order they should be run.
 | `8.kbet_analysis.ipynb` | Runs kBET to test whether patient identity or treatment drives local structure in feature space. |
 | `9.sparse_cca_analysis.ipynb` | Runs sparse canonical correlation analysis (CCA) between matched 2D and 3D profiles, for every profile-type pair. |
 | `10.plot_sparse_cca_results.ipynb` | Plots canonical score scatterplots for each 2D-vs-3D profile-type pair computed in notebook 9. |
+| `11.plot_entropy_vs_mutual_information.ipynb` | Plots each 3D feature's Shannon entropy (notebook 6) against its best-match 2D information coefficient `r_I` beyond patient identity (notebook 6b). |
 
 ## Outputs
 
@@ -38,11 +39,16 @@ Notebooks are numbered in the order they should be run.
 - `figures/mutual_information/` — 2D–3D mutual information plots, one multi-page PDF per resolution.
 - `figures/kbet/` — kBET result plots.
 - `figures/sparse_cca/` — Sparse CCA canonical score scatterplots.
+- `figures/entropy_vs_mutual_information/` — Shannon entropy vs. mutual information plots.
 
 ## Running
 
-Run notebooks (or their paired scripts under `scripts/`) in numeric order.
-Python notebooks use the `GFF_analysis` conda environment; R notebooks use `gff_figure_env`, except `9.sparse_cca_analysis.ipynb`, which needs the `PMA` package and runs under `sparse_cca_env` instead.
+```bash
+just twod-vs-threed   # or: bash 2.2d_vs_3d_analysis/run_all_2d_vs_3d_local.sh
+```
+
+The runner regenerates `scripts/` from `notebooks/` with `uv run jupyter nbconvert`, then runs every step in numeric order (6b after 6, 7b after 7).
+Python steps run in the `uv` environment and R steps in the `uvr` environment, which includes `PMA` (sparse CCA) and `kBET`; see the [root README](../README.md#computational-environment).
 
 ## Caching
 

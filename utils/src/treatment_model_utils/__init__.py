@@ -49,6 +49,7 @@ from .one_vs_dmso import (
     model_performance,
     model_scores,
     one_vs_dmso_cells,
+    per_patient_model_coverage,
     positive_class,
     treatment_dose,
 )
@@ -127,6 +128,7 @@ __all__ = [
     "model_scores",
     "module_subdir",
     "one_vs_dmso_cells",
+    "per_patient_model_coverage",
     "patient_of",
     "permute_features",
     "positive_class",

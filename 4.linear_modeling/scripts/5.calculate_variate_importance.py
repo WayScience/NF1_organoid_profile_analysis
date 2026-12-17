@@ -5,6 +5,7 @@
 
 
 import pathlib
+import tempfile
 import warnings
 
 import numpy as np
@@ -119,7 +120,9 @@ def load_technical_hits(path):
 def slim_hits(hits):
     """Only the columns the plots need, plus tumor_type (Metadata_Biology_TumorType)."""
     out = hits[["term", "patient", "treatment", "feature", "hit"]].copy()
-    return out
+    return add_tumor_type(
+        out, root_dir, patient_col="patient", tumor_type_col="tumor_type"
+    )
 
 
 def build_membership(hits, terms):
@@ -218,7 +221,23 @@ def scope_frames(hits, keys):
         yield from hits.groupby(keys, sort=True, observed=True)
 
 
-# the tables are computed once; delete a parquet to recompute them
+def publish_tables(tables):
+    """Publish {path: table} as one set: stage every table, remove the whole old set, then move the new one in.
+
+    The old set is gone before the first new table appears, so an interrupted run leaves either the
+    complete old set or an incomplete one (recomputed on the next run), never a mix of two runs.
+    """
+    with tempfile.TemporaryDirectory(dir=results_path, prefix=".staging_") as staging:
+        staged = {path: pathlib.Path(staging, path.name) for path in tables}
+        for path, table in tables.items():
+            table.to_parquet(staged[path], index=False)
+        for path in tables:
+            path.unlink(missing_ok=True)
+        for path in tables:
+            staged[path].replace(path)
+
+
+# the tables are computed once, as a set; delete any of the parquets to recompute all three
 if all(p.exists() for p in (venn_parquet, upset_parquet, set_size_parquet)):
     print("variate hit tables already present; nothing to recompute")
 else:
@@ -244,9 +263,13 @@ else:
                 if not combos.empty:
                     upset_tables.append(combos.assign(**ids))
 
-    pd.concat(venn_tables, ignore_index=True).to_parquet(venn_parquet, index=False)
-    pd.concat(upset_tables, ignore_index=True).to_parquet(upset_parquet, index=False)
-    pd.concat(size_tables, ignore_index=True).to_parquet(set_size_parquet, index=False)
+    publish_tables(
+        {
+            venn_parquet: pd.concat(venn_tables, ignore_index=True),
+            upset_parquet: pd.concat(upset_tables, ignore_index=True),
+            set_size_parquet: pd.concat(size_tables, ignore_index=True),
+        }
+    )
 
 venn_all = pd.read_parquet(venn_parquet)
 upset_all = pd.read_parquet(upset_parquet)

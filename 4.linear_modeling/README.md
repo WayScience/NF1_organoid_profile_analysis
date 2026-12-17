@@ -58,7 +58,8 @@ The Python figure step (4) writes one titled pdf with rasterized boxplot outlier
 
 ```bash
 source uv_setup.sh                                   # once: uv + uvr environments and Jupyter kernels
-bash 4.linear_modeling/run_all_linear_modeling_local.sh
+bash 4.linear_modeling/run_all_linear_modeling_local.sh   # or: just linear-modeling
 ```
 
-`run_all_linear_modeling_local.sh` regenerates `scripts/` from `notebooks/` with `uv run jupyter nbconvert`, then runs every step in order.
+`run_all_linear_modeling_local.sh` regenerates `scripts/` from `notebooks/` with `uv run jupyter nbconvert`, then runs steps 1–12 in order.
+It does not run step 0: run `uv run python 4.linear_modeling/scripts/0.aggregating_non_fs_profiles.py` once first, or whenever the profiles change, to write the aggregated profiles in `data/`.

@@ -111,6 +111,17 @@ def _file_name(task: str, label: str, scope_name: str) -> str:
     return f"{task}_{re.sub(r'[^A-Za-z0-9.]+', '-', label)}_{scope_name}.pt"
 
 
+def has_enough_cells(y_fit: np.ndarray, y_test: np.ndarray) -> bool:
+    """Whether both classes have enough train and test cells.
+
+    Each class needs ``MIN_TRAIN_CELLS`` train and ``MIN_TEST_CELLS`` test cells.
+    """
+    return (
+        min(y_fit.sum(), (y_fit == 0).sum()) >= MIN_TRAIN_CELLS
+        and min(y_test.sum(), (y_test == 0).sum()) >= MIN_TEST_CELLS
+    )
+
+
 def list_one_vs_dmso_models(
     train_df: pd.DataFrame, test_df: pd.DataFrame, model_dir: pathlib.Path
 ) -> list[OneVsDmsoModel]:
@@ -137,10 +148,7 @@ def list_one_vs_dmso_models(
                 )
                 fit_df, y_fit = model.cells(train_df)
                 _, y_test = model.cells(test_df)
-                if (
-                    min(y_fit.sum(), (y_fit == 0).sum()) < MIN_TRAIN_CELLS
-                    or min(y_test.sum(), (y_test == 0).sum()) < MIN_TEST_CELLS
-                ):
+                if not has_enough_cells(y_fit, y_test):
                     continue
                 members = treatment_dose(fit_df[y_fit == 1]).unique()
                 if task == "target" and len(members) == 1:
@@ -150,6 +158,63 @@ def list_one_vs_dmso_models(
                     )
                 models.append(model)
     return models
+
+
+# why a per-patient model exists or not (column Metadata_coverage)
+TRAINED = "trained"
+NO_CELLS = "no_cells"
+TOO_FEW_CELLS = "too_few_cells"
+
+
+def per_patient_model_coverage(
+    train_df: pd.DataFrame, test_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Whether each per-patient model was trained: one row per model and patient.
+
+    ``Metadata_coverage`` is ``TRAINED``; ``NO_CELLS`` when the patient has no
+    cells of the model's class (it was not given those drugs, or none of its
+    cells are left after QC, e.g. after a cytotoxic drug); or
+    ``TOO_FEW_CELLS`` when it has some, but too few of either class to train
+    or test (see ``has_enough_cells``; also when the patient has no DMSO cells).
+    The models are the same as in ``list_one_vs_dmso_models``.
+    """
+    class_cols = [PATIENT_COL, TREATMENT_COL, DOSE_COL, TARGET_COL]
+    train_df, test_df = train_df[class_cols], test_df[class_cols]
+    treated_df = train_df[train_df[TREATMENT_COL] != CONTROL]
+    rows = []
+    for patient in sorted(train_df[PATIENT_COL].unique()):
+        patient_train = train_df[train_df[PATIENT_COL] == patient]
+        patient_test = test_df[test_df[PATIENT_COL] == patient]
+        for task in ONE_VS_DMSO_TASKS:
+            for label in sorted(positive_class(treated_df, task).unique()):
+                _, y_fit = one_vs_dmso_cells(patient_train, task, label)
+                _, y_test = one_vs_dmso_cells(patient_test, task, label)
+                n_treated = sum(
+                    int(
+                        (
+                            (positive_class(df, task) == label)
+                            & (df[TREATMENT_COL] != CONTROL)
+                        ).sum()
+                    )
+                    for df in (patient_train, patient_test)
+                )
+                if n_treated == 0:
+                    coverage = NO_CELLS
+                elif has_enough_cells(y_fit, y_test):
+                    coverage = TRAINED
+                else:
+                    coverage = TOO_FEW_CELLS
+                rows.append(
+                    {
+                        "Metadata_task": task,
+                        "Metadata_model": label,
+                        "Metadata_model_scope": PER_PATIENT,
+                        PATIENT_COL: patient,
+                        "n_treated_cells": n_treated,
+                        "Metadata_coverage": coverage,
+                    }
+                )
+    return pd.DataFrame(rows)
 
 
 def ensemble_calls(
